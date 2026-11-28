@@ -32,9 +32,11 @@ public class DifyAgentSecurityConfig {
                         .authenticationEntryPoint((req, res, ex) -> errors.write(res, 401, "Agent 凭据无效"))
                         .accessDeniedHandler((req, res, ex) -> errors.write(res, 403, "无权调用该 Agent 接口")))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.GET, PATH + "/fleets", PATH + "/drivers", PATH + "/violations")
+                        .requestMatchers(HttpMethod.GET, PATH + "/fleets", PATH + "/drivers", PATH + "/violations",
+                                PATH + "/orders/{id:[0-9]+}/candidates")
                         .hasAuthority(DifyAgentAuthFilter.AUTHORITY)
-                        .requestMatchers(HttpMethod.POST, PATH + "/orders/preview", PATH + "/shifts/preview", PATH + "/confirm")
+                        .requestMatchers(HttpMethod.POST, PATH + "/orders/preview", PATH + "/shifts/preview",
+                                PATH + "/shifts/cross-fleet-preview", PATH + "/confirm")
                         .hasAuthority(DifyAgentAuthFilter.AUTHORITY)
                         .anyRequest().denyAll())
                 .addFilterBefore(filter, UsernamePasswordAuthenticationFilter.class).build();

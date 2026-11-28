@@ -2,13 +2,16 @@ package controller.operations;
 
 import common.config.DifyAgentSecurityConfig;
 import common.exception.BusinessException;
+import common.response.PageResult;
 import common.response.Result;
 import dto.operations.DifyAgent.*;
 import dto.operations.TransportOrders.Draft;
+import dto.operations.TransportOrders.TransportOrderCandidate;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import mapper.DifyAgentMapper;
 import org.springframework.dao.DataAccessException;
@@ -21,6 +24,8 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import service.operations.DifyDraftService;
 import service.operations.DifyViolationService;
+import service.operations.TransportOrderConflict;
+import service.operations.TransportOrderService;
 import service.operations.WorkforceConflict;
 
 import java.time.LocalDate;
@@ -34,6 +39,7 @@ public class DifyAgentController {
     private final DifyAgentMapper mapper;
     private final DifyDraftService drafts;
     private final DifyViolationService violations;
+    private final TransportOrderService orders;
 
     @GetMapping("/fleets")
     public Result<Catalog<FleetOption>> fleets(@RequestParam(defaultValue = "0") @Min(0) int offset,
@@ -58,6 +64,18 @@ public class DifyAgentController {
         return Result.success(drafts.previewShifts(request));
     }
 
+    @PostMapping("/shifts/cross-fleet-preview")
+    public Result<Preview<CrossFleetSchedulePlan>> crossFleetShifts(@Valid @RequestBody CrossFleetScheduleRequest request) {
+        return Result.success(drafts.previewCrossFleetShifts(request));
+    }
+
+    @GetMapping("/orders/{id}/candidates")
+    public Result<PageResult<TransportOrderCandidate>> orderCandidates(@PathVariable @Positive long id,
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
+        return Result.success(orders.candidates(id, page, pageSize));
+    }
+
     @PostMapping("/confirm")
     public Result<Confirmation> confirm(@Valid @RequestBody ConfirmRequest request) {
         return Result.success(drafts.confirm(request.draftId()));
@@ -68,17 +86,25 @@ public class DifyAgentController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
             @RequestParam(required = false) @Positive Long fleetId,
+            @RequestParam(required = false) @Size(min = 1, max = 50) List<Long> fleetIds,
             @RequestParam(required = false) @Positive Long driverId,
+            @RequestParam(required = false) @Size(min = 1, max = 500) List<Long> driverIds,
             @RequestParam(defaultValue = "10") @Min(1) @Max(50) int top,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
-        return Result.success(violations.summary(startDate, endDate, fleetId, driverId, top, page, pageSize));
+        return Result.success(violations.summary(startDate, endDate, fleetId, fleetIds, driverId, driverIds, top, page, pageSize));
     }
 
     @ExceptionHandler(WorkforceConflict.class)
     ResponseEntity<Result<Map<String, String>>> conflict(WorkforceConflict exception) {
         return ResponseEntity.status(409).body(new Result<>(409, exception.getMessage(),
                 Map.of("reason", exception.getReason().name())));
+    }
+
+    @ExceptionHandler(TransportOrderConflict.class)
+    ResponseEntity<Result<Map<String, String>>> orderConflict(TransportOrderConflict exception) {
+        return ResponseEntity.status(409).body(new Result<>(409, exception.getMessage(),
+                Map.of("reason", exception.reason().name())));
     }
 
     @ExceptionHandler(BusinessException.class)

@@ -27,16 +27,24 @@ public final class TransportOrders {
                         @NotBlank @Size(max = 500) String description,
                         @NotBlank @Size(max = 255) String originAddress,
                         @NotBlank @Size(max = 255) String destinationAddress,
-                        @NotNull LocalDateTime startsAt, @NotNull LocalDateTime endsAt, Requirement requirement) { }
+                        @NotNull LocalDateTime startsAt, @NotNull LocalDateTime endsAt, Requirement requirement,
+                        @Size(max = 50) List<@NotNull @Positive Long> dispatchFleetIds) {
+        public Draft(Long fleetId, String taskType, String description, String originAddress,
+                     String destinationAddress, LocalDateTime startsAt, LocalDateTime endsAt, Requirement requirement) {
+            this(fleetId, taskType, description, originAddress, destinationAddress, startsAt, endsAt, requirement, null);
+        }
+    }
 
     public record Edit(@NotNull @Positive Long fleetId, @NotBlank @Size(max = 40) String taskType,
                        @NotBlank @Size(max = 500) String description,
                        @NotBlank @Size(max = 255) String originAddress,
                        @NotBlank @Size(max = 255) String destinationAddress,
                        @NotNull LocalDateTime startsAt, @NotNull LocalDateTime endsAt, Requirement requirement,
-                       @NotNull @Positive Long expectedVersion) {
+                       @NotNull @Positive Long expectedVersion,
+                       @Size(max = 50) List<@NotNull @Positive Long> dispatchFleetIds) {
         public Draft draft() {
-            return new Draft(fleetId, taskType, description, originAddress, destinationAddress, startsAt, endsAt, requirement);
+            return new Draft(fleetId, taskType, description, originAddress, destinationAddress, startsAt, endsAt,
+                    requirement, dispatchFleetIds);
         }
     }
 
@@ -54,11 +62,12 @@ public final class TransportOrders {
                          String originAddress, String destinationAddress, LocalDateTime startsAt,
                          LocalDateTime endsAt, Requirement requirement, long version, Long taskId,
                          Long driverId, Long vehicleId, Status status, LocalDateTime createdAt,
-                         LocalDateTime updatedAt, List<AssignmentHistory> assignments) {
-        public TransportOrderDetail(OrderRow row, List<AssignmentHistory> assignments) {
+                         LocalDateTime updatedAt, List<AssignmentHistory> assignments, List<Long> dispatchFleetIds) {
+        public TransportOrderDetail(OrderRow row, List<AssignmentHistory> assignments, List<Long> dispatchFleetIds) {
             this(row.id(), row.orderNo(), row.fleetId(), row.taskType(), row.description(), row.originAddress(),
                     row.destinationAddress(), row.startsAt(), row.endsAt(), row.requirement(), row.version(),
-                    row.taskId(), row.driverId(), row.vehicleId(), row.status(), row.createdAt(), row.updatedAt(), assignments);
+                    row.taskId(), row.driverId(), row.vehicleId(), row.status(), row.createdAt(), row.updatedAt(),
+                    assignments, dispatchFleetIds);
         }
     }
 
@@ -73,7 +82,8 @@ public final class TransportOrders {
 
     public record CandidateRow(long driverId, String driverName, Long vehicleId, String plateNo,
                                ConflictReason unavailableReason, String batchId, BigDecimal score, Level level,
-                               LocalDateTime dataAsOf, LocalDateTime publishedAt, Boolean hasDrivingHistory) {
+                               LocalDateTime dataAsOf, LocalDateTime publishedAt, Boolean hasDrivingHistory,
+                               long fleetId, String fleetName) {
         public SafetyRatingView rating() {
             return batchId == null ? null : new SafetyRatingView(batchId, score, level, dataAsOf, publishedAt,
                     Boolean.TRUE.equals(hasDrivingHistory));
@@ -81,15 +91,16 @@ public final class TransportOrders {
     }
 
     public record TransportOrderCandidate(long driverId, String driverName, Long vehicleId, String plateNo,
-                            SafetyRatingView safetyRating, boolean eligible, ConflictReason unavailableReason) {
+                            SafetyRatingView safetyRating, boolean eligible, ConflictReason unavailableReason,
+                            long fleetId, String fleetName) {
         public TransportOrderCandidate(CandidateRow row) {
             this(row.driverId(), row.driverName(), row.vehicleId(), row.plateNo(), row.rating(),
-                    row.unavailableReason() == null, row.unavailableReason());
+                    row.unavailableReason() == null, row.unavailableReason(), row.fleetId(), row.fleetName());
         }
     }
 
     public record DispatchReceipt(long orderId, long taskId, Status status, long version) { }
     public record Replay(long taskId, long driverId, long vehicleId, long expectedVersion) { }
-    public record TaskLink(long orderId, long fleetId, String originAddress, String destinationAddress,
+    public record TaskLink(long orderId, List<Long> dispatchFleetIds, String originAddress, String destinationAddress,
                            Requirement requirement, String requestKey, long expectedVersion) { }
 }

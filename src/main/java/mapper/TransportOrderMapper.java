@@ -37,11 +37,16 @@ public interface TransportOrderMapper {
 
     List<CandidateRow> candidates(@Param("order") OrderRow order, @Param("at") LocalDateTime at,
                                   @Param("offset") long offset, @Param("size") int size,
-                                  @Param("acceptedLevels") List<Level> acceptedLevels);
+                                  @Param("acceptedLevels") List<Level> acceptedLevels,
+                                  @Param("fleetIds") List<Long> fleetIds);
 
     int saveDispatchRating(@Param("taskId") long taskId, @Param("rating") SafetyRatingView rating);
 
     List<DispatchRatingRow> dispatchRatings(@Param("orderId") long orderId);
 
-    long countCandidates(@Param("fleetId") long fleetId);
+    long countCandidates(@Param("fleetIds") List<Long> fleetIds);
+
+    List<Long> dispatchFleets(@Param("orderId") long orderId);
+    int clearDispatchFleets(@Param("orderId") long orderId);
+    int insertDispatchFleets(@Param("orderId") long orderId, @Param("fleetIds") List<Long> fleetIds);
 }

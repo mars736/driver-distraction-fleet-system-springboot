@@ -1,12 +1,12 @@
 # 给 Kimi 的 Dify 车队管理助手对接规划
 
-请在本地 Dify 中搭一个管理员 Chatflow，包含截图或文字建单、自动生成排班方案、司机违规统计三条分支。Spring Boot 已提供下文的接口。Kimi 的交付物是可导入的 Dify DSL、模型节点配置说明和联调记录。
+请在本地 Dify 中搭一个管理员 Chatflow，包含截图或文字建单、自动生成排班方案、司机违规统计三条分支。三条分支都可以处理多个车队。Spring Boot 提供下文的接口。Kimi 的交付物是可导入的 Dify DSL、模型节点配置说明和联调记录。
 
 ## 1. 连接和权限
 
 - 在 Dify 应用内创建普通环境变量 `FLEET_API_BASE` 和 Secret 环境变量 `FLEET_AGENT_KEY`。Base 包含 `/api/agent/v1`，末尾省略斜杠。Windows Docker Desktop 的容器访问宿主机上的 Spring Boot 时，可先测试 `http://host.docker.internal:8080/api/agent/v1`。同一 Compose 网络则用后端服务名和容器端口。
 - 所有 HTTP 节点固定添加 `Authorization: Bearer {{#env.FLEET_AGENT_KEY#}}`。POST 添加 `Content-Type: application/json`。节点 URL 固定，模型只生成请求字段。导出的 DSL 保留 Secret 变量引用，密钥在本机导入后配置。
-- 后端把密钥绑定到一名现有、启用的平台管理员，复用业务权限和审计。密钥只在如下六个接口生效。对话应用限管理员使用，后台审计的操作者记录为配置的管理员。
+- 后端把密钥绑定到一名现有、启用的平台管理员，复用业务权限和审计。密钥只在如下八个接口生效。对话应用限管理员使用，后台审计的操作者记录为配置的管理员。
 - 所有请求先检查 HTTP 状态，再检查响应体 `code`。成功响应格式为 `{"code":200,"message":"操作成功","data":...}`。在 HTTP 节点后用 Code 节点解析 `body`，使用 `data` 字段取结果。
 - 先在 Dify 的 HTTP 节点试跑 `GET /fleets`。收到 200 时再配置三条分支。区分 401 密钥错误、403 后端绑定管理员不可用、404 接口尚未启用或草稿已清理、409 草稿过期或业务冲突、422 统计范围过大、503 HDFS 或数据库暂时不可用。
 
@@ -15,7 +15,9 @@
 | `GET /fleets?offset=0&limit=50` | 取启用车队。返回 `data.items[]` 的 `id,fleetNo,name` 和 `data.hasMore` |
 | `GET /drivers?fleetId=5&offset=0&limit=50` | 取启用司机。可省略 `fleetId`。返回 `data.items[]` 的 `id,fleetId,employeeNo,name` 和 `data.hasMore` |
 | `POST /orders/preview` | 规范化订单并保存待确认草稿 |
+| `GET /orders/{id}/candidates?page=1&pageSize=20` | 查看待派单订单的候选司机，包含所属车队和资格 |
 | `POST /shifts/preview` | 计算排班、列出缺口并保存待确认草稿 |
+| `POST /shifts/cross-fleet-preview` | 按多个车队的配额或共享司机池生成一份排班草稿 |
 | `POST /confirm` | 用草稿 ID 确认创建订单或保存排班 |
 | `GET /violations` | 读取司机违规统计和一页明细 |
 
@@ -57,7 +59,13 @@
 }
 ```
 
-`data.action` 为 `ORDER`，`data.result` 含 `orderId,orderNo,status,version`。给用户返回订单号和「待派单」。重复确认同一草稿会返回原回执。草稿确认有效期 30 分钟。
+`data.action` 为 `ORDER`，`data.result` 含 `orderId,orderNo,status,version,dispatchFleetIds`。给用户返回订单号和「待派单」。重复确认同一草稿会返回原回执。草稿确认有效期 30 分钟。
+
+### 建单时指定多个承运车队
+
+订单的 `fleetId` 是归属车队。用户明确指定其它车队也能承运时，在同一个预览请求里加 `"dispatchFleetIds":[5,7]`。这份名单是完整的允许范围，包含归属车队才允许归属车队参与派单。省略或传空数组使用归属车队。预览和确认都检查选中的车队是否启用。
+
+确认建单后，可调用 `GET /orders/{id}/candidates`。分页结果在 `data.list`，每个候选带 `fleetId,fleetName,driverId,driverName,vehicleId,plateNo,eligible,unavailableReason,safetyRating`。Agent 用它展示候选。管理员仍在管理端选择一名符合条件的司机和一辆车，执行正式派单。
 
 ## 4. 自动生成排班并确认
 
@@ -80,12 +88,43 @@
 - 确认仍用 `POST /confirm`。成功时 `data.action=SHIFTS`，`data.result` 含 `fleetId,shiftIds`。后端在同一个事务内保存全部新增班次，任一班次校验失败返回冲突。遇到 409，重新生成方案，再请管理员确认。
 - 如要每周定时预排，在独立的 Dify Workflow 配置北京时间触发器，调用相同预览接口。Chatflow 仍可按用户要求即时预排。 [Dify 定时触发器](https://docs.dify.ai/en/cloud/use-dify/nodes/trigger/schedule-trigger)
 
+### 多车队排班
+
+用 `POST /shifts/cross-fleet-preview`。用户指定每个车队各出多少人时传 `fleetQuotas`。每条配额包含早晚班人数，例如一队 2 名、二队 3 名早班司机。
+
+```json
+{
+  "startDate": "2026-12-07",
+  "endDate": "2026-12-14",
+  "fleetQuotas": [
+    {"fleetId": 5, "earlyPerDay": 2, "latePerDay": 0},
+    {"fleetId": 7, "earlyPerDay": 3, "latePerDay": 0}
+  ]
+}
+```
+
+用户希望多个车队合在一起、只满足总人数时，用共享司机池。
+
+```json
+{
+  "startDate": "2026-12-07",
+  "endDate": "2026-12-14",
+  "fleetIds": [5, 7],
+  "earlyPerDay": 4,
+  "latePerDay": 2
+}
+```
+
+两种方式任选其一。两种都可以附上已由姓名或工号核对过的 `driverIds`，只从指定司机中选人。司机须启用并仍属于所选车队。未指定司机时，从所选车队的启用司机中选。单次最多核对 500 名司机、日期最多 14 天。
+
+响应只有一个 `draftId`。预览中的 `proposed[]` 含每位司机的 `fleetId`。分配额时 `shortages[]` 按车队列出，司机池方式展示总体缺口。管理员看完合并表后调用原 `POST /confirm`，成功回执的 `data.action` 为 `CROSS_FLEET_SHIFTS`，结果包含 `fleetIds` 和带 `shiftId,fleetId,driverId,date` 的 `shifts[]`。班次保存到各司机实际所属车队，所有新增班次在同一个数据库事务中提交。
+
 ## 5. 司机违规分析和可视化
 
-`GET /violations` 参数均可省略。两个日期参数使用 `YYYY-MM-DD`，`startDate` 含当天，`endDate` 不含当天。默认截止到明天零点并向前推一年。可加 `fleetId`、`driverId` 限定范围。明细 `page` 从 1 开始，`pageSize` 默认 20、最大 100，排行数量 `top` 默认 10、最大 50。
+`GET /violations` 参数均可省略。两个日期参数使用 `YYYY-MM-DD`，`startDate` 含当天，`endDate` 不含当天。默认截止到明天零点并向前推一年。可加单个 `fleetId`、`driverId`，也可用逗号分隔的 `fleetIds=5,7`、`driverIds=19,20`。同一个维度选择单值或列表，两个维度同时传时取交集。明细 `page` 从 1 开始，`pageSize` 默认 20、最大 100，排行数量 `top` 默认 10、最大 50。
 
 ```text
-GET /violations?startDate=2025-12-01&endDate=2026-12-01&fleetId=5&top=5&page=1&pageSize=20
+GET /violations?startDate=2025-12-01&endDate=2026-12-01&fleetIds=5,7&top=5&page=1&pageSize=20
 ```
 
 | 响应字段 | Dify 展示 |
@@ -93,6 +132,7 @@ GET /violations?startDate=2025-12-01&endDate=2026-12-01&fleetId=5&top=5&page=1&p
 | `data.byMonth[]`，每项 `label,count` | 月度折线图。零记录月份由接口补 0 |
 | `data.byBehavior[]`，每项 `label,count` | 违规类型横向柱状图。`UNCLASSIFIED` 显示「未分类」 |
 | `data.topDrivers[]`，每项 `driverId,driverName,count` | 司机确认违规次数排行。姓名为空时显示司机 ID |
+| `data.byFleet[]`，每项 `fleetId,fleetName,count,byMonth` | 多车队对比图。每个车队作为一条曲线或一组柱状图，按告警记录的所属车队统计 |
 | `data.records[]` | 明细表。字段为 `alertId,driverId,driverName,fleetId,vehicleId,capturedAt,behaviorCode,recordType` |
 | `data.startDate,endDate,total,page,pageSize` | 统计口径、合计和明细分页 |
 | `data.coverage` | 展示 `latestBatchSyncedAt`。若 `backfillComplete=false` 或 `pendingEvents>0`，同时显示归档进度 |
@@ -114,7 +154,7 @@ GET /violations?startDate=2025-12-01&endDate=2026-12-01&fleetId=5&top=5&page=1&p
 
 ## 6. 后端部署交接
 
-已有库通过部署端执行 `src/main/resources/db/migrations/20261128_dify_agent.sql`。新库的 `schema.sql` 已包含该表。部署端为 Spring Boot 配置 `DIFY_AGENT_ENABLED=true`、`DIFY_AGENT_ACTOR_ID`（启用的平台管理员 ID）和 `DIFY_AGENT_API_KEY`（32–128 字符，由随机字节生成的独立密钥）。Dify 的 Secret 使用同一密钥。HDFS 统计沿用项目已有 WebHDFS 地址、账号和 DataNode 映射。
+已有库通过部署端执行 `src/main/resources/db/migrations/20261128_dify_agent.sql` 和 `20261128_cross_fleet_dispatch.sql`。新库的 `schema.sql` 已包含两张表。部署端为 Spring Boot 配置 `DIFY_AGENT_ENABLED=true`、`DIFY_AGENT_ACTOR_ID`（启用的平台管理员 ID）和 `DIFY_AGENT_API_KEY`（32–128 字符，由随机字节生成的独立密钥）。Dify 的 Secret 使用同一密钥。HDFS 统计沿用项目已有 WebHDFS 地址、账号和 DataNode 映射。
 
 如果 Docker 与 Spring Boot 跨宿主机运行，部署端先确认容器能访问 Spring Boot 的监听地址。将 Dify 留在本机或管理员内网。甲方截图需全程留在本机时，配置本机视觉模型。
 
@@ -125,3 +165,4 @@ GET /violations?startDate=2025-12-01&endDate=2026-12-01&fleetId=5&top=5&page=1&p
 3. **排班**。为测试车队生成一周早晚班。样本包含已批准请假、已有排班和人员不足。核对草稿保留原排班并列出缺口。预览后由另一位管理员修改拟排司机当天班次，确认应返回 409。
 4. **统计**。准备跨两个月的归档，包含同一告警的确认与后续撤销、未分类告警、空白月份。核对图表与明细，撤销记录的次数应消除。检查明细翻页和 HDFS 不可用时的回复。
 5. **交付**。导出可导入的 Chatflow DSL，附测试截图、模型要支持的输入类型、两个环境变量和逐项验收结果。
+6. **跨车队**。分别验证「一队 2 人、二队 3 人」的配额方案和「两队合计 5 人」的共享池方案。为一队登记允许二队承运的订单，核对候选显示所属车队，名单以外的司机无法派单。用同一时间窗口查询两个车队，核对总趋势、分车队曲线和统一司机排行。

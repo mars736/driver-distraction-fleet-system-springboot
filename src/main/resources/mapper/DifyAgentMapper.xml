@@ -5,11 +5,28 @@
     <select id="fleets" resultType="dto.operations.DifyAgent$FleetOption">
         SELECT id, fleet_no, name FROM fleet WHERE enabled=1 ORDER BY id LIMIT #{limit} OFFSET #{offset}
     </select>
-    <select id="drivers" resultType="dto.operations.DifyAgent$DriverOption">
+    <select id="fleetNames" resultType="dto.operations.DifyAgent$FleetOption">
+        SELECT id, fleet_no, name FROM fleet WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+    <sql id="enabledDrivers">
         SELECT u.id, u.fleet_id, u.employee_no, u.name FROM sys_user u
         JOIN fleet f ON f.id=u.fleet_id AND f.enabled=1
         WHERE u.role='DRIVER' AND u.enabled=1
+    </sql>
+    <select id="drivers" resultType="dto.operations.DifyAgent$DriverOption">
+        <include refid="enabledDrivers"/>
         <if test="fleetId != null">AND u.fleet_id=#{fleetId}</if>
+        ORDER BY u.id LIMIT #{limit} OFFSET #{offset}
+    </select>
+    <select id="driversInFleets" resultType="dto.operations.DifyAgent$DriverOption">
+        <include refid="enabledDrivers"/>
+        <if test="!fleetIds.isEmpty()">AND u.fleet_id IN
+            <foreach collection="fleetIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </if>
+        <if test="!driverIds.isEmpty()">AND u.id IN
+            <foreach collection="driverIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </if>
         ORDER BY u.id LIMIT #{limit} OFFSET #{offset}
     </select>
     <select id="driverLabels" resultType="dto.operations.DifyAgent$DriverLabel">
@@ -32,8 +49,12 @@
     </delete>
     <sql id="archiveScope">
         o.captured_at&gt;=#{start} AND o.captured_at&lt;#{end} AND o.driver_id IS NOT NULL
-        <if test="fleetId != null">AND o.fleet_id=#{fleetId}</if>
-        <if test="driverId != null">AND o.driver_id=#{driverId}</if>
+        <if test="!fleetIds.isEmpty()">AND o.fleet_id IN
+            <foreach collection="fleetIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </if>
+        <if test="!driverIds.isEmpty()">AND o.driver_id IN
+            <foreach collection="driverIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </if>
     </sql>
     <select id="archiveFiles" resultType="dto.operations.DifyAgent$ArchiveFile">
         SELECT DISTINCT b.id, b.partition_date, b.synced_at

@@ -12,6 +12,9 @@ import java.util.Set;
 public interface DifyAgentMapper {
     List<FleetOption> fleets(@Param("offset") int offset, @Param("limit") int limit);
     List<DriverOption> drivers(@Param("fleetId") Long fleetId, @Param("offset") int offset, @Param("limit") int limit);
+    List<DriverOption> driversInFleets(@Param("fleetIds") Set<Long> fleetIds, @Param("driverIds") Set<Long> driverIds,
+                                       @Param("offset") int offset, @Param("limit") int limit);
+    List<FleetOption> fleetNames(@Param("ids") Set<Long> ids);
     List<DriverLabel> driverLabels(@Param("ids") Set<Long> ids);
     int saveDraft(DraftRow draft);
     DraftRow lockDraft(@Param("id") String id, @Param("actorId") long actorId);
@@ -19,8 +22,8 @@ public interface DifyAgentMapper {
     void purgeOldDrafts(@Param("before") LocalDateTime before);
 
     List<ArchiveFile> archiveFiles(@Param("start") LocalDateTime start, @Param("end") LocalDateTime end,
-                                  @Param("fleetId") Long fleetId, @Param("driverId") Long driverId,
+                                  @Param("fleetIds") Set<Long> fleetIds, @Param("driverIds") Set<Long> driverIds,
                                   @Param("limit") int limit);
     ArchiveCoverage archiveCoverage(@Param("start") LocalDateTime start, @Param("end") LocalDateTime end,
-                                    @Param("fleetId") Long fleetId, @Param("driverId") Long driverId);
+                                    @Param("fleetIds") Set<Long> fleetIds, @Param("driverIds") Set<Long> driverIds);
 }

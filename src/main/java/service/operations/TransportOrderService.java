@@ -25,6 +25,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static dto.operations.TransportOrders.ConflictReason.*;
 import static service.operations.OperationsAccess.*;
@@ -47,20 +48,30 @@ public class TransportOrderService {
     public Draft preview(Draft input) {
         admin();
         var draft = normalize(input, now());
-        check(fleets.selectById(draft.fleetId()) != null, 404, "车队不存在");
+        validateFleets(draft, false, true);
         return draft;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public OrderRow create(Draft input) {
+        return create(input, false);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public OrderRow createForAgent(Draft input) {
+        return create(input, true);
+    }
+
+    private OrderRow create(Draft input, boolean requireEnabledOwner) {
         long actor = admin().userId();
         var at = now();
         var draft = normalize(input, at);
-        check(fleets.lockById(draft.fleetId()) != null, 404, "车队不存在");
+        validateFleets(draft, true, requireEnabledOwner);
         String day = at.toLocalDate().format(DateTimeFormatter.BASIC_ISO_DATE);
         String number = "TO-" + day + "-" + UUID.randomUUID();
         orders.create(draft, number, actor, at);
         long id = records.generatedId();
+        insertDispatchFleets(id, draft.dispatchFleetIds());
         audit.success(OperationAction.TRANSPORT_ORDER_CREATE, id, draft.fleetId());
         return load(id);
     }
@@ -81,7 +92,7 @@ public class TransportOrderService {
                 .collect(Collectors.toMap(DispatchRatingRow::taskId, DispatchRatingRow::rating));
         var history = tasks.orderedTasks(id).stream()
                 .map(task -> new AssignmentHistory(task, snapshots.get(task.id()))).toList();
-        return new TransportOrderDetail(order, history);
+        return new TransportOrderDetail(order, history, dispatchFleets(order));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -91,8 +102,12 @@ public class TransportOrderService {
         requireWaiting(order, input.expectedVersion());
         var at = now();
         var draft = normalize(input.draft(), at);
-        check(fleets.lockById(draft.fleetId()) != null, 404, "车队不存在");
+        validateFleets(draft, true, false);
         checkUpdated(orders.update(id, draft, order.version(), at));
+        if (draft.dispatchFleetIds() != null || order.fleetId() != draft.fleetId()) {
+            orders.clearDispatchFleets(id);
+            insertDispatchFleets(id, draft.dispatchFleetIds());
+        }
         audit.success(OperationAction.TRANSPORT_ORDER_UPDATE, id, draft.fleetId());
         return load(id);
     }
@@ -102,9 +117,10 @@ public class TransportOrderService {
         admin();
         var order = load(id);
         requireWaiting(order);
-        var rows = orders.candidates(order, now(), offset(page, size), size, acceptedLevels()).stream()
+        var fleetIds = dispatchFleets(order);
+        var rows = orders.candidates(order, now(), offset(page, size), size, acceptedLevels(), fleetIds).stream()
                 .map(TransportOrderCandidate::new).toList();
-        return PageResult.of(rows, orders.countCandidates(order.fleetId()), page, size);
+        return PageResult.of(rows, orders.countCandidates(fleetIds), page, size);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -124,7 +140,7 @@ public class TransportOrderService {
         requireWaiting(order, input.expectedVersion());
         var taskRequest = new TaskRequest(input.driverId(), input.vehicleId(), order.taskType(), order.description(),
                 order.startsAt(), order.endsAt());
-        var link = new TaskLink(id, order.fleetId(), order.originAddress(), order.destinationAddress(),
+        var link = new TaskLink(id, dispatchFleets(order), order.originAddress(), order.destinationAddress(),
                 order.requirement(), requestKey, order.version());
         var task = workforce.createOrderTask(taskRequest, link);
         if (order.requirement() == Requirement.HIGH) { saveRatingForDispatch(task.id(), task.driverId()); }
@@ -145,6 +161,29 @@ public class TransportOrderService {
 
     private List<Level> acceptedLevels() {
         return Arrays.stream(Level.values()).filter(level -> level.compareTo(highMinimumRating) <= 0).toList();
+    }
+
+    private List<Long> dispatchFleets(OrderRow order) {
+        var configured = orders.dispatchFleets(order.id());
+        return configured.isEmpty() ? List.of(order.fleetId()) : configured;
+    }
+
+    private void insertDispatchFleets(long orderId, List<Long> fleetIds) {
+        if (fleetIds != null && !fleetIds.isEmpty()) {
+            check(orders.insertDispatchFleets(orderId, fleetIds) == fleetIds.size(), 500, "承运车队范围保存失败");
+        }
+    }
+
+    private void validateFleets(Draft draft, boolean lock, boolean requireEnabledOwner) {
+        List<Long> explicit = draft.dispatchFleetIds() == null ? List.of() : draft.dispatchFleetIds();
+        var ids = Stream.concat(Stream.of(draft.fleetId()), explicit.stream()).distinct().sorted().toList();
+        for (long id : ids) {
+            var fleet = lock ? fleets.lockById(id) : fleets.selectById(id);
+            check(fleet != null, 404, "车队不存在：" + id);
+            if (requireEnabledOwner || explicit.contains(id)) {
+                check(Boolean.TRUE.equals(fleet.getEnabled()), 409, "车队已停运：" + id);
+            }
+        }
     }
 
     private void saveRatingForDispatch(long taskId, long driverId) {
@@ -182,9 +221,12 @@ public class TransportOrderService {
         var ends = input.endsAt().truncatedTo(ChronoUnit.MILLIS);
         window(starts, ends, 366);
         check(ends.isAfter(at), 400, "订单结束时间应晚于当前时间");
+        var explicit = input.dispatchFleetIds();
+        var fleets = explicit == null || explicit.isEmpty() ? explicit
+                : idScope(null, explicit, 50).stream().sorted().toList();
         return new Draft(input.fleetId(), input.taskType().strip(), input.description().strip(),
                 input.originAddress().strip(), input.destinationAddress().strip(), starts, ends,
-                input.requirement() == null ? Requirement.NORMAL : input.requirement());
+                input.requirement() == null ? Requirement.NORMAL : input.requirement(), fleets);
     }
 
     private static void requireWaiting(OrderRow order, long version) {

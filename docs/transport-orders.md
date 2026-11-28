@@ -14,13 +14,15 @@
 | `GET /` | 分页查看，可按 `fleetId`、`status`、`requirement` 筛选 |
 | `GET /{id}` | 详情，含当前任务和完整的 `assignments` |
 | `PUT /{id}` | 编辑待派订单，请求使用完整建单字段并带 `expectedVersion` |
-| `GET /{id}/candidates` | 分页查询同车队司机、绑定车辆和当前候选资格 |
+| `GET /{id}/candidates` | 分页查询承运范围内的司机、所属车队、绑定车辆和当前候选资格 |
 | `POST /{id}/assign` | 选择司机及车辆，创建运输任务 |
 | `POST /{id}/cancel` | 取消待派订单，请求带 `expectedVersion` |
 
 列表和候选读取 `data.list`、`total`、`page`、`pageSize`。候选按可选优先、司机 ID 升序排列，`eligible=false` 时禁用确认按钮。候选的 `safetyRating` 与司机档案使用同一份最新已发布结果，包括批次 UUID `batchId`、分数 `score`、等级 `level`、数据截止时间 `dataAsOf`、发布时间 `publishedAt` 和 `hasDrivingHistory`。无结果时该字段为空。
 
 高要求订单在原在岗、车队、车辆和时段规则之上校验长期评级，默认最低 A 级，即 S、A 可选。后端配置 `transport-orders.high-minimum-rating` 可调整门槛。`hasDrivingHistory` 供管理员参考。普通订单展示评级，候选资格由原派单规则决定。
+
+建单和编辑可通过 `dispatchFleetIds` 指定承运车队名单，例如 `[5,7]`。`fleetId` 始终表示订单归属。默认只允许归属车队承运。编辑时省略承运名单且归属车队未变，会保留原名单。传空数组，或变更归属且省略名单，会恢复为仅允许当前归属车队。订单详情返回有效的 `dispatchFleetIds`，候选返回 `fleetId` 和 `fleetName`。一张订单仍只有一条有效运输任务，任务落在所选司机和车辆实际所在的车队。已有库先执行 `20261128_cross_fleet_dispatch.sql`。
 
 建单示例：
 

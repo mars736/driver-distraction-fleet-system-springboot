@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static service.operations.OperationsAccess.*;
@@ -40,7 +41,6 @@ public class DifyDraftService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Preview<Draft> previewOrder(Draft request) {
-        checkFleet(fleets.selectById(request.fleetId()));
         return save(Action.ORDER, orders.preview(request));
     }
 
@@ -50,6 +50,14 @@ public class DifyDraftService {
         var plan = planner.plan(request, now());
         if (plan.proposed().isEmpty()) { return new Preview<>(null, null, plan); }
         return save(Action.SHIFTS, plan);
+    }
+
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public Preview<CrossFleetSchedulePlan> previewCrossFleetShifts(CrossFleetScheduleRequest request) {
+        var fleetIds = planner.crossFleetIds(request);
+        fleetIds.forEach(id -> checkFleet(fleets.selectById(id)));
+        var plan = planner.planCrossFleet(request, fleetIds, now());
+        return plan.proposed().isEmpty() ? new Preview<>(null, null, plan) : save(Action.CROSS_FLEET_SHIFTS, plan);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -63,6 +71,7 @@ public class DifyDraftService {
         Object result = switch (draft.action()) {
             case ORDER -> createOrder(decode(draft.payload(), Draft.class));
             case SHIFTS -> applyShifts(decode(draft.payload(), SchedulePlan.class));
+            case CROSS_FLEET_SHIFTS -> applyCrossFleetShifts(decode(draft.payload(), CrossFleetSchedulePlan.class));
         };
         if (mapper.completeDraft(id, encode(result)) != 1) {
             throw new IllegalStateException("Agent 确认回执写入失败");
@@ -71,28 +80,43 @@ public class DifyDraftService {
     }
 
     private Object createOrder(Draft draft) {
-        checkFleet(fleets.lockById(draft.fleetId()));
-        var order = orders.create(draft);
-        return Map.of("orderId", order.id(), "orderNo", order.orderNo(), "status", order.status(), "version", order.version());
+        var order = orders.createForAgent(draft);
+        var scope = draft.dispatchFleetIds();
+        var fleetIds = scope == null || scope.isEmpty() ? List.of(order.fleetId()) : scope;
+        return Map.of("orderId", order.id(), "orderNo", order.orderNo(), "status", order.status(),
+                "version", order.version(), "dispatchFleetIds", fleetIds);
     }
 
     private ScheduleApplied applyShifts(SchedulePlan plan) {
-        checkFleet(fleets.lockById(plan.fleetId()));
-        var shifts = new ArrayList<Long>();
+        var shifts = applyProposals(List.of(plan.fleetId()), plan.proposed(), plan.fleetId());
+        return new ScheduleApplied(plan.fleetId(), shifts.stream().map(SavedShift::shiftId).toList());
+    }
+
+    private CrossFleetScheduleApplied applyCrossFleetShifts(CrossFleetSchedulePlan plan) {
+        return new CrossFleetScheduleApplied(plan.fleetIds(), applyProposals(plan.fleetIds(), plan.proposed(), null));
+    }
+
+    private List<SavedShift> applyProposals(List<Long> fleetIds, List<ProposedShift> proposed, Long legacyFleetId) {
+        fleetIds.stream().sorted().forEach(id -> checkFleet(fleets.lockById(id)));
+        var participating = Set.copyOf(fleetIds);
+        var shifts = new ArrayList<SavedShift>();
         LocalDateTime at = now();
-        var sorted = plan.proposed().stream().sorted(Comparator.comparingLong(ProposedShift::driverId)
+        var sorted = proposed.stream().sorted(Comparator.comparingLong(ProposedShift::driverId)
                 .thenComparing(ProposedShift::date)).toList();
         for (var proposal : sorted) {
+            Long fleetId = legacyFleetId == null ? proposal.fleetId() : legacyFleetId;
+            check(fleetId != null && participating.contains(fleetId), 409, "草稿班次所属车队不在本次范围内");
             var driver = records.lockUser(proposal.driverId());
             check(driver != null && CommonConstant.ROLE_DRIVER.equals(driver.getRole())
-                    && Boolean.TRUE.equals(driver.getEnabled()) && Long.valueOf(plan.fleetId()).equals(driver.getFleetId()),
+                    && Boolean.TRUE.equals(driver.getEnabled()) && fleetId.equals(driver.getFleetId()),
                     409, "司机档案已变更，请重新预排班");
             check(!proposal.startsAt().isBefore(at), 409, "班次已开始，请重新预排班");
             var input = new ShiftRequest(proposal.driverId(), proposal.date(), proposal.type(),
                     proposal.startsAt(), proposal.endsAt(), 0L);
-            shifts.add(workforce.saveShift(input).id());
+            var saved = workforce.saveShift(input);
+            shifts.add(new SavedShift(saved.id(), saved.fleetId(), saved.driverId(), saved.shiftDate()));
         }
-        return new ScheduleApplied(plan.fleetId(), List.copyOf(shifts));
+        return List.copyOf(shifts);
     }
 
     private <T> Preview<T> save(Action action, T payload) {

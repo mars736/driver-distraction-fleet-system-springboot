@@ -37,20 +37,21 @@ public class DifyViolationService {
     private final ObjectMapper json;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public ViolationSummary summary(LocalDate startDate, LocalDate endDate, Long fleetId, Long driverId,
-                                    int top, int page, int size) {
+    public ViolationSummary summary(LocalDate startDate, LocalDate endDate, Long fleetId, List<Long> fleetIds,
+                                    Long driverId, List<Long> driverIds, int top, int page, int size) {
         admin();
         var at = now();
         var end = endDate == null ? at.toLocalDate().plusDays(1) : endDate;
         var start = startDate == null ? end.minusYears(1) : startDate;
         dateRange(start, end);
-        var scope = new Scope(start.atStartOfDay(), end.atStartOfDay(), fleetId, driverId);
+        var scope = new Scope(start.atStartOfDay(), end.atStartOfDay(), idScope(fleetId, fleetIds, 50),
+                idScope(driverId, driverIds, 500));
         var client = hdfs.getIfAvailable();
         check(client != null, 503, "后端未配置 HDFS 告警归档");
         check(reads.tryAcquire(), 503, "正在统计另一批归档数据，请稍后重试");
         try {
-            var coverage = mapper.archiveCoverage(scope.start(), scope.end(), fleetId, driverId);
-            var files = mapper.archiveFiles(scope.start(), scope.end(), fleetId, driverId, MAX_FILES + 1);
+            var coverage = mapper.archiveCoverage(scope.start(), scope.end(), scope.fleetIds(), scope.driverIds());
+            var files = mapper.archiveFiles(scope.start(), scope.end(), scope.fleetIds(), scope.driverIds(), MAX_FILES + 1);
             check(files.size() <= MAX_FILES, 422, "归档文件超过单次统计上限，请缩小日期范围");
             var latest = loadLatest(client, files, scope);
             var confirmed = latest.values().stream().filter(DifyViolationService::confirmed)
@@ -71,7 +72,8 @@ public class DifyViolationService {
                     ranked.stream().map(entry -> new DriverCount(entry.getKey(), names.get(entry.getKey()), entry.getValue())).toList(),
                     page, size, rows.stream().map(event -> new ViolationRow(event.alertId(), event.driverId(),
                             names.get(event.driverId()), event.fleetId(), event.vehicleId(), event.capturedAt(),
-                            event.behaviorCode(), event.recordType())).toList());
+                            event.behaviorCode(), event.recordType())).toList(),
+                    fleetBreakdown(start, end, scope.fleetIds(), confirmed));
         } finally {
             reads.release();
         }
@@ -150,11 +152,29 @@ public class DifyViolationService {
                 .map(entry -> new Bucket(entry.getKey(), entry.getValue())).toList();
     }
 
-    private record Scope(LocalDateTime start, LocalDateTime end, Long fleetId, Long driverId) {
+    private List<FleetViolationCount> fleetBreakdown(LocalDate start, LocalDate end, Set<Long> requested,
+                                                      List<ArchiveEvent> rows) {
+        Map<Long, List<ArchiveEvent>> groups = new HashMap<>();
+        requested.forEach(id -> groups.put(id, new ArrayList<>()));
+        for (var row : rows) {
+            groups.computeIfAbsent(row.fleetId(), id -> new ArrayList<>()).add(row);
+        }
+        var namedIds = groups.keySet().stream().filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, String> names = namedIds.isEmpty() ? Map.of() : mapper.fleetNames(namedIds).stream()
+                .collect(Collectors.toMap(FleetOption::id, FleetOption::name));
+        return groups.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey(Comparator.nullsLast(Comparator.naturalOrder())))
+                .map(entry -> new FleetViolationCount(entry.getKey(),
+                        entry.getKey() == null ? null : names.get(entry.getKey()), entry.getValue().size(),
+                        months(start, end, entry.getValue())))
+                .toList();
+    }
+
+    private record Scope(LocalDateTime start, LocalDateTime end, Set<Long> fleetIds, Set<Long> driverIds) {
         boolean contains(ArchiveEvent event) {
             return !event.capturedAt().isBefore(start) && event.capturedAt().isBefore(end) && event.driverId() != null
-                    && (fleetId == null || fleetId.equals(event.fleetId()))
-                    && (driverId == null || driverId.equals(event.driverId()));
+                    && (fleetIds.isEmpty() || (event.fleetId() != null && fleetIds.contains(event.fleetId())))
+                    && (driverIds.isEmpty() || driverIds.contains(event.driverId()));
         }
     }
 }

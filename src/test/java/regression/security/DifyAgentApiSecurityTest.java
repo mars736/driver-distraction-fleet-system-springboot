@@ -2,6 +2,7 @@ package regression.security;
 
 import common.config.DifyAgentSecurityConfig;
 import common.config.SecurityConfig;
+import common.response.PageResult;
 import common.security.JwtAuthFilter;
 import common.security.SecurityResponseWriter;
 import common.util.JwtUtil;
@@ -18,10 +19,12 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import service.operations.DifyDraftService;
 import service.operations.DifyViolationService;
+import service.operations.TransportOrderService;
 
 import java.util.List;
 
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.http.HttpHeaders.AUTHORIZATION;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -45,6 +48,7 @@ class DifyAgentApiSecurityTest {
     @MockitoBean DifyAgentMapper mapper;
     @MockitoBean DifyDraftService drafts;
     @MockitoBean DifyViolationService violations;
+    @MockitoBean TransportOrderService orders;
 
     @BeforeEach
     void configureActor() {
@@ -76,5 +80,21 @@ class DifyAgentApiSecurityTest {
                 .contentType("application/json").content("{\"draftId\":\"9bddc0fd-947c-4ddf-a1b0-75a80e580b83\"}"))
                 .andExpect(status().isForbidden());
         verifyNoInteractions(drafts);
+    }
+
+    @Test
+    void crossFleetEndpointsAcceptScopedAgentRequests() throws Exception {
+        when(orders.candidates(9, 1, 20)).thenReturn(PageResult.of(List.of(), 0, 1, 20));
+        mvc.perform(get(ROOT + "/orders/9/candidates").header(AUTHORIZATION, KEY))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
+        mvc.perform(get(ROOT + "/violations").header(AUTHORIZATION, KEY)
+                .param("fleetIds", "5,7").param("driverIds", "8", "9")).andExpect(status().isOk());
+        verify(violations).summary(null, null, null, List.of(5L, 7L), null, List.of(8L, 9L), 10, 1, 20);
+        mvc.perform(post(ROOT + "/shifts/cross-fleet-preview").header(AUTHORIZATION, KEY)
+                .contentType("application/json").content("{\"startDate\":\"2030-06-01\",\"endDate\":\"2030-06-02\","
+                        + "\"fleetQuotas\":[{\"fleetId\":5,\"earlyPerDay\":1,\"latePerDay\":0}]}"))
+                .andExpect(status().isOk());
+        mvc.perform(post(ROOT + "/orders/9/assign").header(AUTHORIZATION, KEY))
+                .andExpect(status().isForbidden());
     }
 }

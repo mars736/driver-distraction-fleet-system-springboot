@@ -101,13 +101,15 @@
                 THEN 'RATING_BELOW_REQUIREMENT'
                 ELSE NULL
             END AS unavailable_reason,
-            r.batch_id,r.score,r.level,b.data_as_of,b.published_at,r.has_driving_history
+            r.batch_id,r.score,r.level,b.data_as_of,b.published_at,r.has_driving_history,
+            f.id AS fleet_id,f.name AS fleet_name
         FROM sys_user u JOIN fleet f ON f.id=u.fleet_id
         LEFT JOIN vehicle v ON v.id=u.vehicle_id AND v.fleet_id=u.fleet_id
         LEFT JOIN driver_safety_rating_control c ON c.id=1
         LEFT JOIN driver_safety_rating_batch b ON b.id=c.published_batch_id AND b.status='PUBLISHED'
         LEFT JOIN driver_safety_rating_result r ON r.batch_id=b.id AND r.driver_id=u.id
-        WHERE u.role='DRIVER' AND u.fleet_id=#{order.fleetId}
+        WHERE u.role='DRIVER' AND u.fleet_id IN
+        <foreach collection="fleetIds" item="id" open="(" separator="," close=")">#{id}</foreach>
         ORDER BY unavailable_reason IS NOT NULL,driver_id LIMIT #{size} OFFSET #{offset}
     </select>
 
@@ -124,6 +126,17 @@
     </select>
 
     <select id="countCandidates" resultType="long">
-        SELECT COUNT(*) FROM sys_user WHERE role='DRIVER' AND fleet_id=#{fleetId}
+        SELECT COUNT(*) FROM sys_user WHERE role='DRIVER' AND fleet_id IN
+        <foreach collection="fleetIds" item="id" open="(" separator="," close=")">#{id}</foreach>
     </select>
+    <select id="dispatchFleets" resultType="long">
+        SELECT fleet_id FROM transport_order_dispatch_fleet WHERE order_id=#{orderId} ORDER BY fleet_id
+    </select>
+    <delete id="clearDispatchFleets">
+        DELETE FROM transport_order_dispatch_fleet WHERE order_id=#{orderId}
+    </delete>
+    <insert id="insertDispatchFleets">
+        INSERT INTO transport_order_dispatch_fleet(order_id,fleet_id) VALUES
+        <foreach collection="fleetIds" item="id" separator=",">(#{orderId},#{id})</foreach>
+    </insert>
 </mapper>

@@ -225,7 +225,7 @@ public class WorkforceService {
         existing = findReplay(actor, requestKey, input);
         if (existing != null) { return existing; }
         verifyDispatchFleet(fleet, driver);
-        check(order == null || order.fleetId() == driver.getFleetId(), 409, "司机不属于该订单车队");
+        check(order == null || order.dispatchFleetIds().contains(driver.getFleetId()), 409, "司机不属于该订单允许派单的车队");
         long vehicle = input.vehicleId();
         verifyBinding(driver, vehicle);
         var at = now();

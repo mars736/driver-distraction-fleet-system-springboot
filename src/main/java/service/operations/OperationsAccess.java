@@ -8,6 +8,9 @@ import common.security.UserContext;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 final class OperationsAccess {
     static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
@@ -56,5 +59,20 @@ final class OperationsAccess {
     static long offset(int page, int size) {
         check(page >= 1 && size >= 1 && size <= 100, 400, "页码从 1 开始，每页最多 100 条");
         return (page - 1L) * size;
+    }
+
+    static Set<Long> idScope(Long single, List<Long> multiple, int maximum) {
+        check(single == null || multiple == null, 400, "同一筛选条件不能同时提供单个编号和编号列表");
+        if (single != null) {
+            check(single > 0, 400, "编号必须为正数");
+            return Set.of(single);
+        }
+        if (multiple == null) { return Set.of(); }
+        check(!multiple.isEmpty() && multiple.size() <= maximum, 400, "编号列表长度超出范围");
+        var unique = new LinkedHashSet<Long>();
+        for (Long id : multiple) {
+            check(id != null && id > 0 && unique.add(id), 400, "编号必须为正数且不能重复");
+        }
+        return unique;
     }
 }
