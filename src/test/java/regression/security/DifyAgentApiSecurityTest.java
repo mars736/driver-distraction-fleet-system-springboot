@@ -97,4 +97,18 @@ class DifyAgentApiSecurityTest {
         mvc.perform(post(ROOT + "/orders/9/assign").header(AUTHORIZATION, KEY))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    void onlyAuthenticatedRequestsCanReadDraftCandidatesByDriverId() throws Exception {
+        var draft = "9bddc0fd-947c-4ddf-a1b0-75a80e580b83";
+        var path = ROOT + "/orders/drafts/" + draft + "/candidates";
+        when(drafts.orderCandidates(draft, 8L, 1, 20)).thenReturn(PageResult.of(List.of(), 0, 1, 20));
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mvc.perform(get(path).header(AUTHORIZATION, KEY).param("driverId", "8"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
+        mvc.perform(get(path).header(AUTHORIZATION, KEY).param("driverId", "0"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(path).header(AUTHORIZATION, KEY)).andExpect(status().isForbidden());
+        verify(drafts).orderCandidates(draft, 8L, 1, 20);
+    }
 }

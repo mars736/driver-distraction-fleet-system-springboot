@@ -44,7 +44,9 @@ public final class DifyAgent {
                                List<ShiftShortage> shortages) { }
     public record CrossFleetSchedulePlan(List<Long> fleetIds, int existingSlots, List<ProposedShift> proposed,
                                          List<ShiftShortage> shortages) { }
-    public record ConfirmRequest(@NotBlank @Pattern(regexp = "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}") String draftId) { }
+    public static final String DRAFT_ID_PATTERN = "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+
+    public record ConfirmRequest(@NotBlank @Pattern(regexp = DRAFT_ID_PATTERN) String draftId) { }
     public record Preview<T>(String draftId, LocalDateTime expiresAt, T preview) { }
     public record Confirmation(String draftId, Action action, Object result) { }
     public record DraftRow(String id, long actorId, Action action, String payload, LocalDateTime expiresAt, String result) { }

@@ -6,7 +6,7 @@
 
 - 在 Dify 应用内创建普通环境变量 `FLEET_API_BASE` 和 Secret 环境变量 `FLEET_AGENT_KEY`。Base 包含 `/api/agent/v1`，末尾省略斜杠。Windows Docker Desktop 的容器访问宿主机上的 Spring Boot 时，可先测试 `http://host.docker.internal:8080/api/agent/v1`。同一 Compose 网络则用后端服务名和容器端口。
 - 所有 HTTP 节点固定添加 `Authorization: Bearer {{#env.FLEET_AGENT_KEY#}}`。POST 添加 `Content-Type: application/json`。节点 URL 固定，模型只生成请求字段。导出的 DSL 保留 Secret 变量引用，密钥在本机导入后配置。
-- 后端把密钥绑定到一名现有、启用的平台管理员，复用业务权限和审计。密钥只在如下八个接口生效。对话应用限管理员使用，后台审计的操作者记录为配置的管理员。
+- 后端把密钥绑定到一名现有、启用的平台管理员，复用业务权限和审计。密钥只在下表列出的接口生效。对话应用限管理员使用，后台审计的操作者记录为配置的管理员。
 - 所有请求先检查 HTTP 状态，再检查响应体 `code`。成功响应格式为 `{"code":200,"message":"操作成功","data":...}`。在 HTTP 节点后用 Code 节点解析 `body`，使用 `data` 字段取结果。
 - 先在 Dify 的 HTTP 节点试跑 `GET /fleets`。收到 200 时再配置三条分支。区分 401 密钥错误、403 后端绑定管理员不可用、404 接口尚未启用或草稿已清理、409 草稿过期或业务冲突、422 统计范围过大、503 HDFS 或数据库暂时不可用。
 
@@ -15,6 +15,7 @@
 | `GET /fleets?offset=0&limit=50` | 取启用车队。返回 `data.items[]` 的 `id,fleetNo,name` 和 `data.hasMore` |
 | `GET /drivers?fleetId=5&offset=0&limit=50` | 取启用司机。可省略 `fleetId`。返回 `data.items[]` 的 `id,fleetId,employeeNo,name` 和 `data.hasMore` |
 | `POST /orders/preview` | 规范化订单并保存待确认草稿 |
+| `GET /orders/drafts/{draftId}/candidates?page=1&pageSize=20` | 建单前对比司机。可加 `driverId` 核验指定人选 |
 | `GET /orders/{id}/candidates?page=1&pageSize=20` | 查看待派单订单的候选司机，包含所属车队和资格 |
 | `POST /shifts/preview` | 计算排班、列出缺口并保存待确认草稿 |
 | `POST /shifts/cross-fleet-preview` | 按多个车队的配额或共享司机池生成一份排班草稿 |
@@ -47,7 +48,8 @@
   "destinationAddress": "示例市西区二号仓",
   "startsAt": "2026-12-10T09:00:00",
   "endsAt": "2026-12-10T12:00:00",
-  "requirement": "NORMAL"
+  "requirement": "NORMAL",
+  "allDispatchFleets": true
 }
 ```
 
@@ -61,11 +63,13 @@
 
 `data.action` 为 `ORDER`，`data.result` 含 `orderId,orderNo,status,version,dispatchFleetIds`。给用户返回订单号和「待派单」。重复确认同一草稿会返回原回执。草稿确认有效期 30 分钟。
 
-### 建单时指定多个承运车队
+### 建单前对比并选择司机
 
-订单的 `fleetId` 是归属车队。用户明确指定其它车队也能承运时，在同一个预览请求里加 `"dispatchFleetIds":[5,7]`。这份名单是完整的允许范围，包含归属车队才允许归属车队参与派单。省略或传空数组使用归属车队。预览和确认都检查选中的车队是否启用。
+订单的 `fleetId` 是归属车队。要求全平台选人时传 `"allDispatchFleets":true`，从全部启用车队的启用司机中找候选，确认建单时保存当时启用的车队范围。用户限定车队时传 `"dispatchFleetIds":[5,7]`。这份名单是完整的允许范围，包含归属车队才允许归属车队参与派单。两种范围任选其一；两项都省略时使用归属车队。
 
-确认建单后，可调用 `GET /orders/{id}/candidates`。分页结果在 `data.list`，每个候选带 `fleetId,fleetName,driverId,driverName,vehicleId,plateNo,eligible,unavailableReason,safetyRating`。Agent 用它展示候选。管理员仍在管理端选择一名符合条件的司机和一辆车，执行正式派单。
+1. `POST /orders/preview` 返回 `draftId` 后，调用 `GET /orders/drafts/{draftId}/candidates?page=1&pageSize=20`。`data.list` 带 `fleetId,fleetName,driverId,driverName,vehicleId,plateNo,eligible,unavailableReason,safetyRating`。可派司机排在前面，同组按已发布的长期安全评分从高到低排列。按 `data.total` 翻页。资格依据查询时的在岗状态、绑车、请假、任务冲突和订单安全要求计算。
+2. 只在 `eligible=true` 的候选里给出推荐，展示司机、所属车队、车辆和已有评分。用户指定司机时，从司机目录用姓名或工号定位 ID，再给草稿候选接口加 `driverId` 核验。司机不可派时说明接口返回的原因，并请用户选其他人。
+3. 把 `driverId`、`vehicleId` 和 `draftId` 存在 Dify 会话里，随订单预览展示所选推荐。`POST /confirm` 只登记订单。确认后给管理员订单号和推荐人选，管理员在管理端确认正式派单。若要刷新资格，使用 `GET /orders/{id}/candidates`。
 
 ## 4. 自动生成排班并确认
 
@@ -166,3 +170,4 @@ GET /violations?startDate=2025-12-01&endDate=2026-12-01&fleetIds=5,7&top=5&page=
 4. **统计**。准备跨两个月的归档，包含同一告警的确认与后续撤销、未分类告警、空白月份。核对图表与明细，撤销记录的次数应消除。检查明细翻页和 HDFS 不可用时的回复。
 5. **交付**。导出可导入的 Chatflow DSL，附测试截图、模型要支持的输入类型、两个环境变量和逐项验收结果。
 6. **跨车队**。分别验证「一队 2 人、二队 3 人」的配额方案和「两队合计 5 人」的共享池方案。为一队登记允许二队承运的订单，核对候选显示所属车队，名单以外的司机无法派单。用同一时间窗口查询两个车队，核对总趋势、分车队曲线和统一司机排行。
+7. **全平台选人**。用 `allDispatchFleets:true` 预览订单，核对多个启用车队的候选能按资格和评分比较，并用 `driverId` 定位非归属车队的司机。确认建单后，检查回执中的 `dispatchFleetIds` 和待派单状态。使用已过期或已确认的草稿查询候选应返回 409。

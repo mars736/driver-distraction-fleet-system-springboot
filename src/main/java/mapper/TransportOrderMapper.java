@@ -35,18 +35,18 @@ public interface TransportOrderMapper {
 
     Replay replay(@Param("orderId") long orderId, @Param("requestKey") String requestKey);
 
-    List<CandidateRow> candidates(@Param("order") OrderRow order, @Param("at") LocalDateTime at,
+    List<CandidateRow> candidates(@Param("filter") CandidateFilter filter, @Param("at") LocalDateTime at,
                                   @Param("offset") long offset, @Param("size") int size,
-                                  @Param("acceptedLevels") List<Level> acceptedLevels,
-                                  @Param("fleetIds") List<Long> fleetIds);
+                                  @Param("acceptedLevels") List<Level> acceptedLevels);
 
     int saveDispatchRating(@Param("taskId") long taskId, @Param("rating") SafetyRatingView rating);
 
     List<DispatchRatingRow> dispatchRatings(@Param("orderId") long orderId);
 
-    long countCandidates(@Param("fleetIds") List<Long> fleetIds);
+    long countCandidates(@Param("filter") CandidateFilter filter);
 
     List<Long> dispatchFleets(@Param("orderId") long orderId);
     int clearDispatchFleets(@Param("orderId") long orderId);
     int insertDispatchFleets(@Param("orderId") long orderId, @Param("fleetIds") List<Long> fleetIds);
+    List<Long> lockEnabledDispatchFleets();
 }

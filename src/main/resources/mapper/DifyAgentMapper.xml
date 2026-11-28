@@ -37,9 +37,15 @@
         INSERT INTO dify_agent_draft(id, actor_id, action, payload, expires_at)
         VALUES(#{id}, #{actorId}, #{action}, #{payload}, #{expiresAt})
     </insert>
-    <select id="lockDraft" resultType="dto.operations.DifyAgent$DraftRow">
+    <sql id="draftForActor">
         SELECT id, actor_id, action, payload, expires_at, result FROM dify_agent_draft
-        WHERE id=#{id} AND actor_id=#{actorId} FOR UPDATE
+        WHERE id=#{id} AND actor_id=#{actorId}
+    </sql>
+    <select id="findDraft" resultType="dto.operations.DifyAgent$DraftRow">
+        <include refid="draftForActor"/>
+    </select>
+    <select id="lockDraft" resultType="dto.operations.DifyAgent$DraftRow">
+        <include refid="draftForActor"/> FOR UPDATE
     </select>
     <update id="completeDraft">
         UPDATE dify_agent_draft SET result=#{result}, payload=NULL WHERE id=#{id} AND result IS NULL

@@ -66,12 +66,22 @@ public class TransportOrderService {
         long actor = admin().userId();
         var at = now();
         var draft = normalize(input, at);
-        validateFleets(draft, true, requireEnabledOwner);
+        List<Long> dispatchScope;
+        if (Boolean.TRUE.equals(draft.allDispatchFleets())) {
+            dispatchScope = orders.lockEnabledDispatchFleets();
+            if (!dispatchScope.contains(draft.fleetId())) {
+                check(fleets.selectById(draft.fleetId()) != null, 404, "车队不存在：" + draft.fleetId());
+                throw new BusinessException(409, "车队已停运：" + draft.fleetId());
+            }
+        } else {
+            validateFleets(draft, true, requireEnabledOwner);
+            dispatchScope = draft.dispatchFleetIds();
+        }
         String day = at.toLocalDate().format(DateTimeFormatter.BASIC_ISO_DATE);
         String number = "TO-" + day + "-" + UUID.randomUUID();
         orders.create(draft, number, actor, at);
         long id = records.generatedId();
-        insertDispatchFleets(id, draft.dispatchFleetIds());
+        insertDispatchFleets(id, dispatchScope);
         audit.success(OperationAction.TRANSPORT_ORDER_CREATE, id, draft.fleetId());
         return load(id);
     }
@@ -117,10 +127,19 @@ public class TransportOrderService {
         admin();
         var order = load(id);
         requireWaiting(order);
-        var fleetIds = dispatchFleets(order);
-        var rows = orders.candidates(order, now(), offset(page, size), size, acceptedLevels(), fleetIds).stream()
+        return loadCandidates(new CandidateFilter(order.startsAt(), order.endsAt(), order.requirement(),
+                dispatchFleets(order), false, null, false), page, size);
+    }
+
+    PageResult<TransportOrderCandidate> previewCandidates(Draft draft, Long driverId, int page, int size) {
+        return loadCandidates(new CandidateFilter(draft.startsAt(), draft.endsAt(), draft.requirement(),
+                dispatchFleets(draft), Boolean.TRUE.equals(draft.allDispatchFleets()), driverId, true), page, size);
+    }
+
+    private PageResult<TransportOrderCandidate> loadCandidates(CandidateFilter filter, int page, int size) {
+        var rows = orders.candidates(filter, now(), offset(page, size), size, acceptedLevels()).stream()
                 .map(TransportOrderCandidate::new).toList();
-        return PageResult.of(rows, orders.countCandidates(fleetIds), page, size);
+        return PageResult.of(rows, orders.countCandidates(filter), page, size);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -163,9 +182,14 @@ public class TransportOrderService {
         return Arrays.stream(Level.values()).filter(level -> level.compareTo(highMinimumRating) <= 0).toList();
     }
 
-    private List<Long> dispatchFleets(OrderRow order) {
+    List<Long> dispatchFleets(OrderRow order) {
         var configured = orders.dispatchFleets(order.id());
         return configured.isEmpty() ? List.of(order.fleetId()) : configured;
+    }
+
+    private static List<Long> dispatchFleets(Draft draft) {
+        var configured = draft.dispatchFleetIds();
+        return configured == null || configured.isEmpty() ? List.of(draft.fleetId()) : configured;
     }
 
     private void insertDispatchFleets(long orderId, List<Long> fleetIds) {
@@ -222,11 +246,13 @@ public class TransportOrderService {
         window(starts, ends, 366);
         check(ends.isAfter(at), 400, "订单结束时间应晚于当前时间");
         var explicit = input.dispatchFleetIds();
+        check(!Boolean.TRUE.equals(input.allDispatchFleets()) || explicit == null || explicit.isEmpty(), 400,
+                "全平台派单与指定承运车队名单只能选择一种");
         var fleets = explicit == null || explicit.isEmpty() ? explicit
                 : idScope(null, explicit, 50).stream().sorted().toList();
         return new Draft(input.fleetId(), input.taskType().strip(), input.description().strip(),
                 input.originAddress().strip(), input.destinationAddress().strip(), starts, ends,
-                input.requirement() == null ? Requirement.NORMAL : input.requirement(), fleets);
+                input.requirement() == null ? Requirement.NORMAL : input.requirement(), fleets, input.allDispatchFleets());
     }
 
     private static void requireWaiting(OrderRow order, long version) {

@@ -28,10 +28,16 @@ public final class TransportOrders {
                         @NotBlank @Size(max = 255) String originAddress,
                         @NotBlank @Size(max = 255) String destinationAddress,
                         @NotNull LocalDateTime startsAt, @NotNull LocalDateTime endsAt, Requirement requirement,
-                        @Size(max = 50) List<@NotNull @Positive Long> dispatchFleetIds) {
+                        @Size(max = 50) List<@NotNull @Positive Long> dispatchFleetIds, Boolean allDispatchFleets) {
         public Draft(Long fleetId, String taskType, String description, String originAddress,
                      String destinationAddress, LocalDateTime startsAt, LocalDateTime endsAt, Requirement requirement) {
-            this(fleetId, taskType, description, originAddress, destinationAddress, startsAt, endsAt, requirement, null);
+            this(fleetId, taskType, description, originAddress, destinationAddress, startsAt, endsAt, requirement, null, null);
+        }
+
+        public Draft(Long fleetId, String taskType, String description, String originAddress, String destinationAddress,
+                     LocalDateTime startsAt, LocalDateTime endsAt, Requirement requirement, List<Long> dispatchFleetIds) {
+            this(fleetId, taskType, description, originAddress, destinationAddress, startsAt, endsAt, requirement,
+                    dispatchFleetIds, null);
         }
     }
 
@@ -72,6 +78,9 @@ public final class TransportOrders {
     }
 
     public record AssignmentHistory(@JsonUnwrapped Task task, SafetyRatingView safetyRating) { }
+
+    public record CandidateFilter(LocalDateTime startsAt, LocalDateTime endsAt, Requirement requirement,
+                                  List<Long> fleetIds, boolean allDispatchFleets, Long driverId, boolean rankByRating) { }
 
     public record DispatchRatingRow(long taskId, String batchId, BigDecimal score, Level level,
                                     LocalDateTime dataAsOf, LocalDateTime publishedAt, boolean hasDrivingHistory) {

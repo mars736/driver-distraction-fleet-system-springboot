@@ -17,6 +17,7 @@ public interface DifyAgentMapper {
     List<FleetOption> fleetNames(@Param("ids") Set<Long> ids);
     List<DriverLabel> driverLabels(@Param("ids") Set<Long> ids);
     int saveDraft(DraftRow draft);
+    DraftRow findDraft(@Param("id") String id, @Param("actorId") long actorId);
     DraftRow lockDraft(@Param("id") String id, @Param("actorId") long actorId);
     int completeDraft(@Param("id") String id, @Param("result") String result);
     void purgeOldDrafts(@Param("before") LocalDateTime before);

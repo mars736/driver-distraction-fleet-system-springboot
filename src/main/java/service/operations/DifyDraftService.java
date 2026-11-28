@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import common.constant.CommonConstant;
 import common.exception.BusinessException;
+import common.response.PageResult;
 import dto.operations.DifyAgent.*;
 import dto.operations.TransportOrders.Draft;
+import dto.operations.TransportOrders.TransportOrderCandidate;
 import dto.operations.Workforce.ShiftRequest;
 import entity.Fleet;
 import lombok.RequiredArgsConstructor;
@@ -42,6 +44,15 @@ public class DifyDraftService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Preview<Draft> previewOrder(Draft request) {
         return save(Action.ORDER, orders.preview(request));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PageResult<TransportOrderCandidate> orderCandidates(String id, Long driverId, int page, int size) {
+        var draft = mapper.findDraft(id, admin().userId());
+        check(draft != null && draft.action() == Action.ORDER, 404, "订单草稿不存在或已清理");
+        check(draft.result() == null, 409, "订单草稿已确认，请查询正式订单的候选司机");
+        check(now().isBefore(draft.expiresAt()), 409, "草稿已过期，请重新生成");
+        return orders.previewCandidates(decode(draft.payload(), Draft.class), driverId, page, size);
     }
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
@@ -81,10 +92,8 @@ public class DifyDraftService {
 
     private Object createOrder(Draft draft) {
         var order = orders.createForAgent(draft);
-        var scope = draft.dispatchFleetIds();
-        var fleetIds = scope == null || scope.isEmpty() ? List.of(order.fleetId()) : scope;
         return Map.of("orderId", order.id(), "orderNo", order.orderNo(), "status", order.status(),
-                "version", order.version(), "dispatchFleetIds", fleetIds);
+                "version", order.version(), "dispatchFleetIds", orders.dispatchFleets(order));
     }
 
     private ScheduleApplied applyShifts(SchedulePlan plan) {

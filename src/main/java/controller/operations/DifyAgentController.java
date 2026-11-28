@@ -10,6 +10,7 @@ import dto.operations.TransportOrders.TransportOrderCandidate;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +32,8 @@ import service.operations.WorkforceConflict;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+
+import static dto.operations.DifyAgent.DRAFT_ID_PATTERN;
 
 @RestController
 @RequestMapping(DifyAgentSecurityConfig.PATH)
@@ -57,6 +60,15 @@ public class DifyAgentController {
     @PostMapping("/orders/preview")
     public Result<Preview<Draft>> order(@Valid @RequestBody Draft request) {
         return Result.success(drafts.previewOrder(request));
+    }
+
+    @GetMapping("/orders/drafts/{draftId}/candidates")
+    public Result<PageResult<TransportOrderCandidate>> orderDraftCandidates(
+            @PathVariable @Pattern(regexp = DRAFT_ID_PATTERN) String draftId,
+            @RequestParam(required = false) @Positive Long driverId,
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
+        return Result.success(drafts.orderCandidates(draftId, driverId, page, pageSize));
     }
 
     @PostMapping("/shifts/preview")

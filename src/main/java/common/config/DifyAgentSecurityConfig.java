@@ -33,7 +33,7 @@ public class DifyAgentSecurityConfig {
                         .accessDeniedHandler((req, res, ex) -> errors.write(res, 403, "无权调用该 Agent 接口")))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, PATH + "/fleets", PATH + "/drivers", PATH + "/violations",
-                                PATH + "/orders/{id:[0-9]+}/candidates")
+                                PATH + "/orders/{id:[0-9]+}/candidates", PATH + "/orders/drafts/{draftId}/candidates")
                         .hasAuthority(DifyAgentAuthFilter.AUTHORITY)
                         .requestMatchers(HttpMethod.POST, PATH + "/orders/preview", PATH + "/shifts/preview",
                                 PATH + "/shifts/cross-fleet-preview", PATH + "/confirm")

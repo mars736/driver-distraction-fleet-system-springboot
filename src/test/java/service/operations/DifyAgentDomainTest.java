@@ -88,6 +88,7 @@ class DifyAgentDomainTest {
         when(orders.createForAgent(draft)).thenReturn(new OrderRow(9, "TO-9", 5, "运输", "测试", "A", "B",
                 draft.startsAt(), draft.endsAt(), Requirement.NORMAL, 1, null, null, null,
                 Status.WAITING_DISPATCH, end, end));
+        when(orders.dispatchFleets(any(OrderRow.class))).thenReturn(List.of(5L));
         when(mapper.completeDraft(eq(id), anyString())).thenReturn(1);
         var service = new DifyDraftService(mapper, fleets, mock(OperationsRecordMapper.class),
                 mock(DifyShiftPlanner.class), mock(WorkforceService.class), orders, json);
@@ -202,7 +203,8 @@ class DifyAgentDomainTest {
         ReflectionTestUtils.setField(service, "highMinimumRating", Level.A);
         when(orders.dispatchFleets(9)).thenReturn(List.of());
         service.candidates(9, 1, 20);
-        verify(orders).countCandidates(List.of(5L));
+        verify(orders).countCandidates(new CandidateFilter(day, day.plusHours(2), Requirement.NORMAL,
+                List.of(5L), false, null, false));
         when(orders.dispatchFleets(9)).thenReturn(List.of(5L, 7L));
         var task = new Task(20, 2, 3, 7, "运输", "测试", day, day.plusHours(2), TaskStatus.PENDING, 1, day,
                 null, null, null, null, null, null, 9L, "TO-9", "A", "B", Requirement.NORMAL);
@@ -211,6 +213,52 @@ class DifyAgentDomainTest {
         assertThat(service.assign(9, new TransportOrderAssignment(2L, 3L, 1L), "cross-fleet").taskId()).isEqualTo(20);
         verify(workforce).createOrderTask(argThat(request -> request.driverId() == 2),
                 argThat(link -> link.dispatchFleetIds().equals(List.of(5L, 7L))));
+    }
+
+    @Test
+    void agentCanLookUpAnyDriverInAnActiveAllFleetDraftAndKeepsTheScopeOnConfirmation() throws Exception {
+        admin();
+        var drafts = mock(DifyAgentMapper.class);
+        var mapper = mock(TransportOrderMapper.class);
+        var fleets = mock(FleetMapper.class);
+        var records = mock(OperationsRecordMapper.class);
+        var orders = new TransportOrderService(mapper, mock(WorkforceMapper.class), mock(WorkforceService.class),
+                fleets, records, mock(OperationLogService.class), mock(DriverSafetyRatingMapper.class));
+        ReflectionTestUtils.setField(orders, "highMinimumRating", Level.A);
+        var service = new DifyDraftService(drafts, fleets, records, mock(DifyShiftPlanner.class),
+                mock(WorkforceService.class), orders, json);
+        var id = "44c51ca9-6ed1-4c1e-89a7-d210cb1e1b0f";
+        var start = OperationsAccess.now().plusDays(1).withNano(0);
+        var end = start.plusHours(2);
+        var input = new Draft(5L, "运输", "测试", "A", "B", start, end, Requirement.NORMAL, null, true);
+        var filter = new CandidateFilter(start, end, Requirement.NORMAL, List.of(5L), true, 20L, true);
+        var stored = new DraftRow(id, 1, Action.ORDER, json.writeValueAsString(input), start, null);
+
+        assertThatThrownBy(() -> service.orderCandidates(id, 20L, 1, 20)).hasMessageContaining("草稿不存在");
+        when(drafts.findDraft(id, 1)).thenReturn(stored);
+        when(mapper.countCandidates(filter)).thenReturn(1L);
+        when(mapper.candidates(eq(filter), any(), eq(0L), eq(20), any())).thenReturn(List.of(
+                new CandidateRow(20, "跨队司机", 10L, "TEST", null, null, null, null, null, null, null, 7, "二队")));
+        var candidates = service.orderCandidates(id, 20L, 1, 20);
+        assertThat(candidates.getList()).singleElement().satisfies(candidate -> {
+            assertThat(candidate.driverId()).isEqualTo(20L);
+            assertThat(candidate.fleetId()).isEqualTo(7L);
+            assertThat(candidate.eligible()).isTrue();
+        });
+
+        when(drafts.lockDraft(id, 1)).thenReturn(stored);
+        when(records.generatedId()).thenReturn(9L);
+        when(mapper.lockEnabledDispatchFleets()).thenReturn(List.of(5L, 7L));
+        when(mapper.insertDispatchFleets(9, List.of(5L, 7L))).thenReturn(2);
+        when(mapper.dispatchFleets(9)).thenReturn(List.of(5L, 7L));
+        when(mapper.detail(9)).thenReturn(new OrderRow(9, "TO-9", 5, "运输", "测试", "A", "B", start, end,
+                Requirement.NORMAL, 1, null, null, null, Status.WAITING_DISPATCH, start, start));
+        when(drafts.completeDraft(eq(id), anyString())).thenReturn(1);
+        assertThat(json.valueToTree(service.confirm(id).result()).path("dispatchFleetIds").toString()).isEqualTo("[5,7]");
+        verify(mapper).insertDispatchFleets(9, List.of(5L, 7L));
+        verify(mapper, never()).assign(anyLong(), anyLong(), anyLong(), any());
+        assertThatThrownBy(() -> orders.preview(new Draft(5L, "运输", "测试", "A", "B", start, end,
+                Requirement.NORMAL, List.of(7L), true))).hasMessageContaining("只能选择一种");
     }
 
     @Test
