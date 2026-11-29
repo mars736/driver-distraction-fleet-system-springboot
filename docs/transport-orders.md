@@ -4,7 +4,7 @@
 
 ## 管理员 Web
 
-将原任务列表纳入「运输订单与派单」的运输任务页签，并在订单页提供建单、候选和确认派单。排班、请假和出勤使用原接口。
+将原任务列表纳入「运输订单与派单」的运输任务页签，并在订单页提供建单、候选和确认派单。请假审批保留独立入口。
 
 以下地址以 `/api/operations/transport-orders` 为前缀，限平台管理员。
 
@@ -20,7 +20,7 @@
 
 列表和候选读取 `data.list`、`total`、`page`、`pageSize`。候选按可选优先、司机 ID 升序排列，`eligible=false` 时禁用确认按钮。候选的 `safetyRating` 与司机档案使用同一份最新已发布结果，包括批次 UUID `batchId`、分数 `score`、等级 `level`、数据截止时间 `dataAsOf`、发布时间 `publishedAt` 和 `hasDrivingHistory`。无结果时该字段为空。
 
-高要求订单在原在岗、车队、车辆和时段规则之上校验长期评级，默认最低 A 级，即 S、A 可选。后端配置 `transport-orders.high-minimum-rating` 可调整门槛。`hasDrivingHistory` 供管理员参考。普通订单展示评级，候选资格由原派单规则决定。
+高要求订单在司机空闲、车队、车辆和时段规则之上校验长期评级，默认最低 A 级，即 S、A 可选。后端配置 `transport-orders.high-minimum-rating` 可调整门槛。`hasDrivingHistory` 供管理员参考。普通订单展示评级，候选资格由原派单规则决定。
 
 建单和编辑可通过 `dispatchFleetIds` 指定承运车队名单，例如 `[5,7]`。`fleetId` 始终表示订单归属。默认只允许归属车队承运。编辑时省略承运名单且归属车队未变，会保留原名单。传空数组，或变更归属且省略名单，会恢复为仅允许当前归属车队。订单详情返回有效的 `dispatchFleetIds`，候选返回 `fleetId` 和 `fleetName`。一张订单仍只有一条有效运输任务，任务落在所选司机和车辆实际所在的车队。已有库先执行 `20261128_cross_fleet_dispatch.sql`。
 

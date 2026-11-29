@@ -72,8 +72,6 @@ class VehicleTelemetryIntegrationTest {
         jdbc.update("DELETE FROM vehicle_stopped_motion_state WHERE vehicle_id = ?", vehicle);
         jdbc.update("DELETE FROM vehicle_stopped_motion_check WHERE vehicle_id = ?", vehicle);
         jdbc.update("DELETE FROM vehicle_telemetry WHERE vehicle_id = ?", vehicle);
-        jdbc.update("DELETE FROM driver_attendance WHERE shift_id IN (SELECT id FROM driver_shift WHERE fleet_id=?)", fleet);
-        jdbc.update("DELETE FROM driver_shift WHERE fleet_id=?", fleet);
         jdbc.update("DELETE FROM sys_user WHERE fleet_id = ?", fleet);
         jdbc.update("DELETE FROM vehicle WHERE id = ?", vehicle);
         jdbc.update("DELETE FROM fleet WHERE id = ?", fleet);
@@ -273,13 +271,6 @@ class VehicleTelemetryIntegrationTest {
     @Test
     void concurrentBindingsCanOnlyLeaveOneEnabledDriverAssigned() throws Exception {
         jdbc.update("UPDATE sys_user SET vehicle_id=NULL WHERE id=?", driver);
-        for (long id : new long[]{driver, otherDriver}) {
-            var at = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"));
-            jdbc.update("INSERT INTO driver_shift(driver_id,fleet_id,shift_date,shift_type,starts_at,ends_at) VALUES(?,?,?,'EARLY',?,?)",
-                    id, fleet, at.toLocalDate(), at.minusHours(1), at.plusHours(1));
-            jdbc.update("INSERT INTO driver_attendance(shift_id,clock_in_at,clock_in_lat,clock_in_lon) "
-                    + "SELECT id,?,0,0 FROM driver_shift WHERE driver_id=?", at, id);
-        }
         String token = adminToken();
         var ready = new CountDownLatch(1);
         try (var pool = Executors.newFixedThreadPool(2)) {

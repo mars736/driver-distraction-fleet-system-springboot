@@ -140,7 +140,7 @@ class AlertPersistenceIntegrationTest {
     }
 
     @Test
-    void fifthFrameCreatesOneLinkedAlertKeyFrameAndSimulatedSms() throws Exception {
+    void fifthFrameCreatesOneLinkedAlertAndKeyFrameWithSmsChannelDisabled() throws Exception {
         List<AlertRecord> alerts = List.of();
         for (int i = 0; i < 5; i++) { alerts = service.process(input(i % 2 == 0 ? 1 : 3, false), false); }
         assertThat(alerts).hasSize(1);
@@ -154,7 +154,7 @@ class AlertPersistenceIntegrationTest {
         assertThat(count("recognition_record")).isEqualTo(5);
         assertThat(count("alert_record")).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT sms_status FROM alert_record WHERE id=?", String.class, alert.getId()))
-                .isEqualTo("SIMULATED");
+                .isEqualTo("SKIPPED_CHANNEL_DISABLED");
     }
 
     @Test
@@ -458,7 +458,7 @@ class AlertPersistenceIntegrationTest {
             await().atMost(10, TimeUnit.SECONDS).untilAsserted(() -> {
                 assertThat(count("recognition_record")).isEqualTo(5);
                 assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM alert_record WHERE vehicle_id=?"
-                        + " AND record_type='SMS_ALERT' AND sms_status='SIMULATED'", Integer.class, vehicleId))
+                        + " AND record_type='SMS_ALERT' AND sms_status='SKIPPED_CHANNEL_DISABLED'", Integer.class, vehicleId))
                         .isEqualTo(1);
             });
             assertThat(filesSeen.get()).isEqualTo(5);

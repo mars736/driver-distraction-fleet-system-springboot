@@ -10,6 +10,7 @@
             <if test="filter.driverId != null">AND r.driver_id=#{filter.driverId}</if>
             <if test="filter.cameraId != null">AND r.camera_id=#{filter.cameraId}</if>
             <if test="filter.behaviorCode != null">AND r.behavior_code=#{filter.behaviorCode}</if>
+            <if test="filter.distractedOnly">AND r.behavior_code IN ('c1','c2','c3','c4','c5','c6','c7','c8','c9')</if>
             <if test="filter.ood != null">AND r.ood=#{filter.ood}</if>
             <if test="filter.participated != null">AND r.participated=#{filter.participated}</if>
             <if test="filter.startTime != null">AND r.captured_at &gt;= #{filter.startTime}</if>

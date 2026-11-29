@@ -90,10 +90,6 @@ class DifyAgentApiSecurityTest {
         mvc.perform(get(ROOT + "/violations").header(AUTHORIZATION, KEY)
                 .param("fleetIds", "5,7").param("driverIds", "8", "9")).andExpect(status().isOk());
         verify(violations).summary(null, null, null, List.of(5L, 7L), null, List.of(8L, 9L), 10, 1, 20);
-        mvc.perform(post(ROOT + "/shifts/cross-fleet-preview").header(AUTHORIZATION, KEY)
-                .contentType("application/json").content("{\"startDate\":\"2030-06-01\",\"endDate\":\"2030-06-02\","
-                        + "\"fleetQuotas\":[{\"fleetId\":5,\"earlyPerDay\":1,\"latePerDay\":0}]}"))
-                .andExpect(status().isOk());
         mvc.perform(post(ROOT + "/orders/9/assign").header(AUTHORIZATION, KEY))
                 .andExpect(status().isForbidden());
     }

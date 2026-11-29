@@ -83,9 +83,6 @@ class FleetOperationsIntegrationTest {
         for (String table : List.of("vehicle_odometer", "vehicle_maintenance_plan", "vehicle_repair", "fuel_record")) {
             jdbc.update("DELETE FROM " + table + " WHERE vehicle_id IN (SELECT id FROM vehicle WHERE fleet_id=?)", fleet);
         }
-        jdbc.update("DELETE FROM driver_attendance WHERE shift_id IN (SELECT id FROM driver_shift WHERE fleet_id=?)", fleet);
-        jdbc.update("DELETE FROM driver_shift_revision WHERE shift_id IN (SELECT id FROM driver_shift WHERE fleet_id=?)", fleet);
-        jdbc.update("DELETE FROM driver_shift WHERE fleet_id=?", fleet);
         jdbc.update("DELETE FROM driver_leave WHERE fleet_id=?", fleet);
         jdbc.update("DELETE FROM transport_task WHERE fleet_id=?", fleet);
         jdbc.update("DELETE FROM transport_order WHERE fleet_id=?", fleet);
@@ -96,21 +93,14 @@ class FleetOperationsIntegrationTest {
     }
 
     @Test
-    void activeShiftAllowsExactlyOneConcurrentDispatchAndCrossDayAttendanceDeduplicates() throws Exception {
-        var starts = now.minusMinutes(20);
-        var ends = now.plusHours(4);
-        long shift = saveActiveShift(starts, ends);
+    void idleDriverCanBeDispatchedOnceAndReturnsToIdleOnCompletion() throws Exception {
         var trip = Map.of("driverId", driver, "vehicleId", vehicle, "type", "运输",
                 "description", "跨天运输", "startsAt", now.minusMinutes(1), "endsAt", now.plusDays(1));
-        call(HttpMethod.POST, WORK + "/tasks", admin, trip, 409);
-        var point = Map.of("latitude", 24.48, "longitude", 118.08);
-        var punch = Map.of("shiftDate", starts.toLocalDate(), "position", point);
-        call(HttpMethod.POST, WORK + "/attendance/in", driver, punch, 200);
-        call(HttpMethod.POST, WORK + "/attendance/in", driver, punch, 200);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM driver_attendance WHERE shift_id=?", Integer.class, shift)).isEqualTo(1);
-        assertThat(call(HttpMethod.GET, WORK + "/on-duty?fleetId=" + fleet, admin, null, 200).get(0).path("driverId").asLong())
+        assertThat(call(HttpMethod.GET, WORK + "/available-drivers?fleetId=" + fleet, admin, null, 200).get(0).path("driverId").asLong())
                 .isEqualTo(driver);
 
+        var point = Map.of("latitude", 24.48, "longitude", 118.08);
+        assertThat(call(HttpMethod.GET, WORK + "/status", driver, null, 200).asText()).isEqualTo("IDLE");
         try (var pool = Executors.newFixedThreadPool(2)) {
             var first = pool.submit(() -> rawStatus(HttpMethod.POST, WORK + "/tasks", admin, trip));
             var second = pool.submit(() -> rawStatus(HttpMethod.POST, WORK + "/tasks", admin, trip));
@@ -124,20 +114,13 @@ class FleetOperationsIntegrationTest {
         call(HttpMethod.POST, WORK + "/tasks/" + task + "/departure", otherDriver, point, 404);
         call(HttpMethod.POST, WORK + "/tasks/" + task + "/departure", driver, point, 200);
         assertThat(call(HttpMethod.GET, WORK + "/status", driver, null, 200).asText()).isEqualTo("ON_TASK");
-        call(HttpMethod.POST, WORK + "/attendance/out", driver, punch, 409);
+        assertThat(call(HttpMethod.GET, WORK + "/available-drivers?fleetId=" + fleet, admin, null, 200)).isEmpty();
+        call(HttpMethod.POST, WORK + "/tasks", admin, taskRequest(now.plusDays(2), now.plusDays(3)), 409);
         var completed = call(HttpMethod.POST, WORK + "/tasks/" + task + "/completion", driver, point, 200);
         assertThat(completed.path("status").asText()).isEqualTo("COMPLETED");
-        call(HttpMethod.POST, WORK + "/attendance/out", driver, punch, 200);
-
-        jdbc.update("UPDATE transport_task SET departed_at=?,ended_at=? WHERE id=?",
-                today.minusDays(1).atTime(23, 0), today.atTime(1, 0), task);
-        var totals = call(HttpMethod.GET, WORK + "/attendance/summary?start=" + today.minusDays(1)
-                + "&end=" + today.plusDays(1), driver, null, 200);
-        assertThat(totals.path("taskDays").asInt()).isEqualTo(2);
-        assertThat(totals.path("punchDays").asInt()).isEqualTo(1);
-        assertThat(totals.path("attendedDays").asInt()).isEqualTo(2);
-        assertThat(totals.path("lateDays").asInt()).isEqualTo(1);
-        assertThat(totals.path("earlyLeaveDays").asInt()).isEqualTo(1);
+        assertThat(call(HttpMethod.GET, WORK + "/status", driver, null, 200).asText()).isEqualTo("IDLE");
+        assertThat(call(HttpMethod.GET, WORK + "/available-drivers?fleetId=" + fleet, admin, null, 200)).hasSize(1);
+        call(HttpMethod.POST, WORK + "/tasks", admin, taskRequest(now.plusDays(2), now.plusDays(3)), 200);
     }
 
     @Test
@@ -151,22 +134,19 @@ class FleetOperationsIntegrationTest {
         call(HttpMethod.POST, path, admin, decision, 409);
         call(HttpMethod.GET, WORK + "/leaves?driverId=" + driver, otherDriver, null, 404);
         assertThat(call(HttpMethod.GET, WORK + "/status", driver, null, 200).asText()).isEqualTo("ON_LEAVE");
-        var totals = call(HttpMethod.GET, WORK + "/attendance/summary?start=" + today.minusDays(1)
-                + "&end=" + today.plusDays(2), driver, null, 200);
-        assertThat(totals.path("leaveDays").asInt()).isBetween(1, 2);
+        assertThat(call(HttpMethod.GET, WORK + "/available-drivers?fleetId=" + fleet, admin, null, 200)).isEmpty();
+        assertThat(call(HttpMethod.POST, WORK + "/tasks", admin, taskRequest(now, now.plusHours(1)), 409)
+                .path("reason").asText()).isEqualTo("TASK_OVERLAPS_LEAVE");
     }
 
     @Test
-    void cancellationOnlySucceedsBeforeDepartureAndNeverCreatesAttendance() throws Exception {
-        prepareOnDuty();
+    void cancellationOnlySucceedsBeforeDeparture() throws Exception {
         var body = taskRequest(now.minusMinutes(2), now.plusHours(1));
         long pending = id(call(HttpMethod.POST, WORK + "/tasks", admin, body, 200));
         String pendingPath = WORK + "/tasks/" + pending;
         assertThat(call(HttpMethod.POST, pendingPath + "/cancel", admin, null, 200).path("status").asText())
                 .isEqualTo("CANCELED");
-        var totals = call(HttpMethod.GET, WORK + "/attendance/summary?start=" + today.minusDays(1)
-                + "&end=" + today.plusDays(1), driver, null, 200);
-        assertThat(totals.path("taskDays").asInt()).isZero();
+        assertThat(call(HttpMethod.GET, WORK + "/status", driver, null, 200).asText()).isEqualTo("IDLE");
 
         var point = Map.of("latitude", 24.48, "longitude", 118.08);
         long next = id(call(HttpMethod.POST, WORK + "/tasks", admin, body, 200));
@@ -192,94 +172,25 @@ class FleetOperationsIntegrationTest {
     }
 
     @Test
-    void restAndDispatchRejectEachOtherAndShareTheDriverLock() throws Exception {
-        prepareOnDuty();
-        var rest = today.plusDays(2);
-        call(HttpMethod.PUT, WORK + "/shifts", admin, restRequest(rest), 200);
-        var overlaps = taskRequest(rest.atStartOfDay().minusHours(1), rest.atStartOfDay().plusMinutes(1));
-        assertThat(call(HttpMethod.POST, WORK + "/tasks", admin, overlaps, 409).path("reason").asText())
-                .isEqualTo("TASK_OVERLAPS_REST");
-        call(HttpMethod.POST, WORK + "/tasks", admin,
-                taskRequest(rest.atStartOfDay().minusHours(1), rest.atStartOfDay()), 200);
-
-        var pending = today.plusDays(3);
-        call(HttpMethod.POST, WORK + "/tasks", admin, taskRequest(pending.atTime(8, 0), pending.atTime(10, 0)), 200);
-        assertThat(call(HttpMethod.PUT, WORK + "/shifts", admin, restRequest(pending), 409).path("reason").asText())
-                .isEqualTo("REST_OVERLAPS_TASK");
-
-        var concurrent = today.plusDays(4);
-        race(() -> rawStatus(HttpMethod.PUT, WORK + "/shifts", admin, restRequest(concurrent)),
-                () -> rawStatus(HttpMethod.POST, WORK + "/tasks", admin,
-                        taskRequest(concurrent.atTime(8, 0), concurrent.atTime(10, 0))));
-    }
-
-    @Test
-    void departureRechecksRestAndOverdueRunningTaskBlocksRestAndLeave() throws Exception {
-        prepareOnDuty();
-        var current = id(call(HttpMethod.POST, WORK + "/tasks", admin,
-                taskRequest(now.minusMinutes(2), now.plusDays(1).plusMinutes(1)), 200));
-        var tomorrow = today.plusDays(1);
-        jdbc.update("""
-                INSERT INTO driver_shift(driver_id,fleet_id,shift_date,shift_type)
-                VALUES(?,?,?,'REST')
-                """, driver, fleet, tomorrow);
-        var point = Map.of("latitude", 24.48, "longitude", 118.08);
-        assertThat(call(HttpMethod.POST, WORK + "/tasks/" + current + "/departure", driver, point, 409)
-                .path("reason").asText()).isEqualTo("TASK_OVERLAPS_REST");
-        var departed = now.minusDays(3);
-        jdbc.update("""
-                UPDATE transport_task SET status='RUNNING', starts_at=?, ends_at=?, departed_at=? WHERE id=?
-                """, departed.minusHours(1), departed.plusHours(1), departed, current);
-        jdbc.update("UPDATE transport_task SET driver_id=? WHERE id=?", otherDriver, current);
-        assertThat(call(HttpMethod.PUT, WORK + "/shifts", admin,
-                Map.of("driverId", otherDriver, "date", today, "type", "REST", "expectedVersion", 0), 409)
-                .path("reason").asText()).isEqualTo("REST_OVERLAPS_TASK");
-        jdbc.update("UPDATE transport_task SET driver_id=? WHERE id=?", driver, current);
-        assertThat(call(HttpMethod.PUT, WORK + "/shifts", admin, restRequest(today.minusDays(1)), 409)
-                .path("reason").asText()).isEqualTo("SHIFT_PAST_DATE");
-        var leave = requestLeave(today.minusDays(1).atStartOfDay(), now.plusMinutes(30));
-        assertThat(call(HttpMethod.POST, WORK + "/leaves/" + leave + "/decision", admin, Map.of("approved", true), 409)
-                .path("reason").asText()).isEqualTo("LEAVE_OVERLAPS_SHIFT");
-        // 次日以前的额外实际执行时间也纳入任务冲突，不受原计划结束时间限制。
-        long oldLeave = requestLeave(today.minusDays(2).atStartOfDay(), now.plusMinutes(30));
-        jdbc.update("DELETE FROM driver_attendance WHERE shift_id IN (SELECT id FROM driver_shift WHERE driver_id=?)", driver);
-        jdbc.update("DELETE FROM driver_shift WHERE driver_id=? AND shift_type<>'REST'", driver);
-        assertThat(call(HttpMethod.POST, WORK + "/leaves/" + oldLeave + "/decision", admin, Map.of("approved", true), 409)
-                .path("reason").asText()).isEqualTo("LEAVE_OVERLAPS_TASK");
-    }
-
-    @Test
-    void overnightWorkAndApprovedLeaveUseHalfOpenRangesInBothDirections() throws Exception {
-        var night = today.plusDays(2);
-        var boundary = night.plusDays(1).atTime(4, 0);
-        call(HttpMethod.PUT, WORK + "/shifts", admin,
-                workShift(night.atTime(20, 0), boundary), 200);
-        long overlaps = requestLeave(boundary.minusMinutes(1), boundary.plusHours(1));
-        long touches = requestLeave(boundary, boundary.plusHours(1));
-        var approve = Map.of("approved", true);
-        assertThat(call(HttpMethod.POST, WORK + "/leaves/" + overlaps + "/decision", admin, approve, 409)
-                .path("reason").asText()).isEqualTo("LEAVE_OVERLAPS_SHIFT");
-        call(HttpMethod.POST, WORK + "/leaves/" + touches + "/decision", admin, approve, 200);
-        assertThat(call(HttpMethod.PUT, WORK + "/shifts", admin, workShift(boundary, boundary.plusHours(2)), 409)
-                .path("reason").asText()).isEqualTo("SHIFT_OVERLAPS_LEAVE");
-
-        var concurrent = today.plusDays(5).atTime(8, 0);
-        long leave = requestLeave(concurrent, concurrent.plusHours(2));
+    void leaveApprovalAndOverlappingDispatchShareTheDriverLock() throws Exception {
+        var start = now.plusDays(2);
+        long leave = requestLeave(start, start.plusHours(1));
+        var approve = Map.of("approved", true, "note", "同意");
         race(() -> rawStatus(HttpMethod.POST, WORK + "/leaves/" + leave + "/decision", admin, approve),
-                () -> rawStatus(HttpMethod.PUT, WORK + "/shifts", admin, workShift(concurrent, concurrent.plusHours(3))));
+                () -> rawStatus(HttpMethod.POST, WORK + "/tasks", admin,
+                        taskRequest(start, start.plusHours(1))));
     }
 
     @Test
     void stoppedFleetRejectsNewDispatchAndDepartureButAllowsCompletion() throws Exception {
-        prepareOnDuty();
         var body = taskRequest(now.minusMinutes(1), now.plusHours(1));
         long task = id(call(HttpMethod.POST, WORK + "/tasks", admin, body, 200));
         String path = WORK + "/tasks/" + task;
         String fleetPath = "/api/fleets/" + fleet + "/enabled?enabled=";
         var point = Map.of("latitude", 24.48, "longitude", 118.08);
-        assertThat(call(HttpMethod.GET, WORK + "/on-duty?fleetId=" + fleet, admin, null, 200)).hasSize(1);
+        assertThat(call(HttpMethod.GET, WORK + "/available-drivers?fleetId=" + fleet, admin, null, 200)).hasSize(1);
         call(HttpMethod.PATCH, fleetPath + "false", admin, null, 200);
-        assertThat(call(HttpMethod.GET, WORK + "/on-duty?fleetId=" + fleet, admin, null, 200)).isEmpty();
+        assertThat(call(HttpMethod.GET, WORK + "/available-drivers?fleetId=" + fleet, admin, null, 200)).isEmpty();
         assertThat(call(HttpMethod.POST, WORK + "/tasks", admin, body, 409).path("reason").asText())
                 .isEqualTo("FLEET_STOPPED");
         assertThat(call(HttpMethod.POST, path + "/departure", driver, point, 409).path("reason").asText())
@@ -293,7 +204,6 @@ class FleetOperationsIntegrationTest {
 
     @Test
     void dispatchRetryKeepsOneAuditAndCursorAndDetailsEnforceDriverScope() throws Exception {
-        prepareOnDuty();
         var at = now.plusDays(3).withNano(123456789);
         var body = taskRequest(at, at.plusHours(2));
         String requestKey = UUID.randomUUID().toString();
@@ -335,107 +245,7 @@ class FleetOperationsIntegrationTest {
     }
 
     @Test
-    void overnightWorkRejectsAnOverlappingWorkShiftButAllowsAnAdjacentOne() throws Exception {
-        var first = today.plusDays(1);
-        var second = first.plusDays(1);
-        call(HttpMethod.PUT, WORK + "/shifts", admin, workShift(first.atTime(20, 0), second.atTime(4, 0)), 200);
-        assertThat(call(HttpMethod.PUT, WORK + "/shifts", admin,
-                workShift(second.atTime(3, 59), second.atTime(12, 0)), 409)
-                .path("reason").asText()).isEqualTo("SHIFT_OVERLAPS_SHIFT");
-        call(HttpMethod.PUT, WORK + "/shifts", admin, workShift(second.atTime(4, 0), second.atTime(12, 0)), 200);
-    }
-
-    @Test
-    void attendanceCountsActualDaysAndApprovedLeaveSeparatelyWithExclusiveEnd() throws Exception {
-        var day = today.minusDays(4);
-        var end = day.plusDays(1);
-        for (var date : List.of(day, end)) {
-            jdbc.update("""
-                    INSERT INTO driver_shift(driver_id,fleet_id,shift_date,shift_type,starts_at,ends_at)
-                    VALUES (?,?,?,'EARLY',?,?)
-                    """, driver, fleet, date, date.atTime(8, 0), date.atTime(16, 0));
-            long shift = jdbc.queryForObject("SELECT id FROM driver_shift WHERE driver_id=? AND shift_date=?",
-                    Long.class, driver, date);
-            jdbc.update("""
-                    INSERT INTO driver_attendance(shift_id,clock_in_at,clock_in_lat,clock_in_lon)
-                    VALUES(?,?,24.48,118.08)
-                    """, shift, date.atTime(8, 0));
-        }
-        jdbc.update("""
-                INSERT INTO transport_task(driver_id,vehicle_id,fleet_id,task_type,description,starts_at,ends_at,status,
-                    created_by,created_at,departed_at,ended_at)
-                VALUES(?,?,?,'测试','跨午夜边界',?,?,'COMPLETED',?,?,?,?)
-                """, driver, vehicle, fleet, day.atTime(23, 30), end.atStartOfDay(), admin, day.atTime(17, 0),
-                day.atTime(23, 30), end.atStartOfDay());
-        jdbc.update("""
-                INSERT INTO driver_leave(driver_id,fleet_id,leave_type,starts_at,ends_at,reason,status,created_at)
-                VALUES(?,?,'PERSONAL',?,?,'历史请假','APPROVED',?)
-                """, driver, fleet, day.atTime(17, 0), day.atTime(18, 0), day.atStartOfDay());
-        var totals = call(HttpMethod.GET, WORK + "/attendance/summary?start=" + day + "&end=" + end, driver, null, 200);
-        assertThat(totals.path("taskDays").asInt()).isEqualTo(1);
-        assertThat(totals.path("punchDays").asInt()).isEqualTo(1);
-        assertThat(totals.path("attendedDays").asInt()).isEqualTo(1);
-        assertThat(totals.path("leaveDays").asInt()).isEqualTo(1);
-        assertThat(totals.path("attendedDates").get(0).asText()).isEqualTo(day.toString());
-        var following = call(HttpMethod.GET, WORK + "/attendance/summary?start=" + end + "&end=" + end.plusDays(1),
-                driver, null, 200);
-        assertThat(following.path("taskDays").asInt()).isZero();
-        assertThat(following.path("leaveDays").asInt()).isZero();
-    }
-
-    @Test
-    void historicalShiftsStayReadOnlyAndOvernightWorkRespectsRestDaysInBothDirections() throws Exception {
-        var yesterday = today.minusDays(1);
-        assertThat(call(HttpMethod.PUT, WORK + "/shifts", admin, restRequest(yesterday), 409)
-                .path("reason").asText()).isEqualTo("SHIFT_PAST_DATE");
-        saveActiveShift(yesterday.atTime(8, 0), yesterday.atTime(16, 0));
-        assertThat(call(HttpMethod.PUT, WORK + "/shifts", admin,
-                workShift(yesterday.atTime(9, 0), yesterday.atTime(17, 0), 1), 409)
-                .path("reason").asText()).isEqualTo("SHIFT_PAST_DATE");
-        var first = today.plusDays(3);
-        var restDate = first.plusDays(1);
-        var overnight = call(HttpMethod.PUT, WORK + "/shifts", admin,
-                workShift(first.atTime(20, 0), restDate.atTime(4, 0)), 200);
-        assertThat(call(HttpMethod.PUT, WORK + "/shifts", admin, restRequest(restDate), 409)
-                .path("reason").asText()).isEqualTo("REST_OVERLAPS_SHIFT");
-        call(HttpMethod.PUT, WORK + "/shifts", admin,
-                workShift(first.atTime(20, 0), restDate.atStartOfDay(), overnight.path("version").asLong()), 200);
-        call(HttpMethod.PUT, WORK + "/shifts", admin, restRequest(restDate), 200);
-        var second = today.plusDays(6);
-        call(HttpMethod.PUT, WORK + "/shifts", admin, restRequest(second.plusDays(1)), 200);
-        assertThat(call(HttpMethod.PUT, WORK + "/shifts", admin,
-                workShift(second.atTime(20, 0), second.plusDays(1).atTime(4, 0)), 409)
-                .path("reason").asText()).isEqualTo("SHIFT_OVERLAPS_REST");
-        call(HttpMethod.PUT, WORK + "/shifts", admin,
-                workShift(second.atTime(20, 0), second.plusDays(1).atStartOfDay()), 200);
-
-        var editable = today.plusDays(9);
-        var originalStart = editable.atTime(8, 0);
-        var originalEnd = editable.atTime(16, 0);
-        var editedStart = editable.atTime(12, 0);
-        var editedEnd = editable.atTime(20, 0);
-        var saved = call(HttpMethod.PUT, WORK + "/shifts", admin, workShift(originalStart, originalEnd), 200);
-        assertThat(saved.path("version").asLong()).isEqualTo(1);
-        var change = workShift(editedStart, editedEnd, saved.path("version").asLong());
-        long secondAdmin = user("editor", "PLATFORM_ADMIN", null);
-        race(() -> rawStatus(HttpMethod.PUT, WORK + "/shifts", admin, change),
-                () -> rawStatus(HttpMethod.PUT, WORK + "/shifts", secondAdmin, change));
-        assertThat(call(HttpMethod.PUT, WORK + "/shifts", admin, change, 409).path("reason").asText())
-                .isEqualTo("SHIFT_VERSION_CONFLICT");
-        var history = call(HttpMethod.GET, WORK + "/shifts/" + id(saved) + "/history", admin, null, 200);
-        assertThat(history).hasSize(2);
-        var revision = history.get(1);
-        assertThat(revision.path("version").asLong()).isEqualTo(2);
-        assertThat(revision.path("operatorId").asLong()).isIn(admin, secondAdmin);
-        assertThat(LocalDateTime.parse(revision.path("beforeStartsAt").asText())).isEqualTo(originalStart);
-        assertThat(LocalDateTime.parse(revision.path("beforeEndsAt").asText())).isEqualTo(originalEnd);
-        assertThat(LocalDateTime.parse(revision.path("afterStartsAt").asText())).isEqualTo(editedStart);
-        assertThat(LocalDateTime.parse(revision.path("afterEndsAt").asText())).isEqualTo(editedEnd);
-    }
-
-    @Test
     void transportOrderKeepsAddressSnapshotsAcrossCancellationRedispatchAndDriverReports() throws Exception {
-        prepareOnDuty();
         var invalid = orderBody("NORMAL", "  ", "仓库 B");
         call(HttpMethod.POST, ORDERS, admin, invalid, 400);
         var draft = orderBody("NORMAL", "  仓库 A  ", "仓库 B");
@@ -507,7 +317,6 @@ class FleetOperationsIntegrationTest {
 
     @Test
     void transportOrdersHandleConcurrentAssignmentEligibilityAndUnavailableRating() throws Exception {
-        prepareOnDuty();
         var high = call(HttpMethod.POST, ORDERS, admin, orderBody("HIGH", "仓库 A", "仓库 B"), 200);
         String highPath = ORDERS + "/" + id(high);
         var request = Map.of("driverId", driver, "vehicleId", vehicle, "expectedVersion", 1);
@@ -536,7 +345,6 @@ class FleetOperationsIntegrationTest {
 
     @Test
     void highOrderUsesTheRatingAtConfirmationAndKeepsEachDispatchSnapshot() throws Exception {
-        prepareOnDuty();
         String original = jdbc.queryForObject(
                 "SELECT published_batch_id FROM driver_safety_rating_control WHERE id=1", String.class);
         var ratingBatches = new java.util.ArrayList<String>();
@@ -665,9 +473,6 @@ class FleetOperationsIntegrationTest {
             jdbc.update("DELETE FROM fleet WHERE id=?", stoppedFleet);
         }
         long replacement = vehicle("n");
-        assertThat(driverResponse(HttpMethod.PATCH, path + "/vehicle?vehicleId=" + replacement, null)
-                .path("code").asInt()).isEqualTo(409);
-        prepareOnDuty();
         var stale = new java.util.HashMap<>(profile);
         stale.put("vehicleId", vehicle);
         try (var pool = Executors.newFixedThreadPool(2)) {
@@ -698,42 +503,9 @@ class FleetOperationsIntegrationTest {
         return json.readTree(mvc.perform(req).andReturn().getResponse().getContentAsByteArray());
     }
 
-    private void prepareOnDuty() throws Exception {
-        var starts = now.minusMinutes(20);
-        saveActiveShift(starts, now.plusHours(2));
-        call(HttpMethod.POST, WORK + "/attendance/in", driver, Map.of("shiftDate", starts.toLocalDate(),
-                "position", Map.of("latitude", 24.48, "longitude", 118.08)), 200);
-    }
-
     private Map<String, Object> taskRequest(LocalDateTime starts, LocalDateTime ends) {
         return Map.of("driverId", driver, "vehicleId", vehicle, "type", "运输", "description", "派单校验",
                 "startsAt", starts, "endsAt", ends);
-    }
-
-    private long saveActiveShift(LocalDateTime starts, LocalDateTime ends) throws Exception {
-        var shiftDate = starts.toLocalDate();
-        if (shiftDate.isBefore(today)) {
-            jdbc.update("""
-                    INSERT INTO driver_shift(driver_id,fleet_id,shift_date,shift_type,starts_at,ends_at)
-                    VALUES(?,?,?,'LATE',?,?)
-                    """, driver, fleet, shiftDate, starts, ends);
-            return jdbc.queryForObject("SELECT id FROM driver_shift WHERE driver_id=? AND shift_date=?",
-                    Long.class, driver, shiftDate);
-        }
-        return id(call(HttpMethod.PUT, WORK + "/shifts", admin, workShift(starts, ends), 200));
-    }
-
-    private Map<String, Object> workShift(LocalDateTime starts, LocalDateTime ends) {
-        return workShift(starts, ends, 0);
-    }
-
-    private Map<String, Object> workShift(LocalDateTime starts, LocalDateTime ends, long expectedVersion) {
-        return Map.of("driverId", driver, "date", starts.toLocalDate(), "type", "LATE",
-                "startsAt", starts, "endsAt", ends, "expectedVersion", expectedVersion);
-    }
-
-    private Map<String, Object> restRequest(LocalDate date) {
-        return Map.of("driverId", driver, "date", date, "type", "REST", "expectedVersion", 0);
     }
 
     private long requestLeave(LocalDateTime starts, LocalDateTime ends) throws Exception {

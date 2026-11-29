@@ -2,48 +2,38 @@
 
 ## 数据库升级
 
-已有第二批数据表的数据库执行 `src/main/resources/db/migrations/20261122_fleet_operations.sql`。新库运行完整 `schema.sql`。第三批新增十张运营表。已有运营表的数据库按顺序执行 `20261126_workforce_task_attendance.sql`、`20261126_fleet_care_certificates_fuel.sql`，以及 README 列出的后续迁移。新接口使用现有 Bearer Token，业务时间统一为北京时间。列表默认第 1 页、每页 20 条，上限 100。
+已有第二批数据表的数据库执行 `src/main/resources/db/migrations/20261122_fleet_operations.sql`。新库运行完整 `schema.sql`。第三批新增十张运营表。已有运营表的数据库按顺序执行 `20261126_workforce_task_attendance.sql`、`20261126_fleet_care_certificates_fuel.sql`，以及 README 列出的后续迁移。已部署旧版排班功能的数据库在切换新版后端后，执行 `20261201_retire_shift_attendance.sql` 归档三张历史表。新库无需执行该归档脚本。接口使用现有 Bearer Token，业务时间统一为北京时间。列表默认第 1 页、每页 20 条，上限 100。
 
-## 排班打卡与运输任务
+## 司机状态、请假与运输任务
 
 下表路径以 `/api/operations/workforce` 开头。
 
 | 方法和路径 | 角色与用途 |
 |---|---|
-| `PUT /shifts` | 管理员给启用司机保存排班 |
-| `GET /shifts/{id}/history` | 管理员查排班版本及变更前后的类型、起止时间和操作者 |
-| `GET /shifts?start=2026-11-22&end=2026-11-24` | 司机查自己，管理员填写 `driverId` |
-| `POST /attendance/in`、`POST /attendance/out` | 司机按班次日期签到、签退 |
-| `GET /attendance/summary?start=2026-11-22&end=2026-11-24` | 司机查自己，管理员填写 `driverId` |
-| `GET /on-duty` | 管理员查可派任务司机，可按 `fleetId` 及 `page`、`pageSize` 筛选 |
-| `GET /status` | 司机查自己，管理员填写 `driverId`。返回 `OFF_DUTY`、`ON_DUTY`、`ON_LEAVE` 或 `ON_TASK` |
+| `GET /available-drivers` | 管理员查可派任务司机，可按 `fleetId` 及 `page`、`pageSize` 筛选 |
+| `GET /status` | 司机查自己，管理员填写 `driverId`。返回 `IDLE`、`ON_TASK`、`ON_LEAVE` 或 `DISABLED` |
 | `POST /leaves` | 司机提交请假 |
 | `GET /leaves`、`GET /leaves/page` | 司机查自己，可按 `status` 筛选。管理员可加 `driverId`、`fleetId` |
 | `GET /leaves/{id}` | 司机查本人的请假，管理员可查指定记录 |
 | `POST /leaves/{id}/decision` | 管理员审批请假 |
-| `POST /tasks` | 管理员向运营中的车队派单，司机须在岗且绑定同车队车辆 |
+| `POST /tasks` | 管理员向运营中的车队派单，司机须启用、空闲且绑定同车队车辆 |
 | `GET /tasks`、`GET /tasks/page` | 司机查自己的任务，管理员可按 `driverId`、`fleetId`、`status` 筛选 |
 | `GET /tasks/{id}` | 司机查本人的任务，管理员可查指定记录 |
 | `POST /tasks/{id}/departure`、`POST /tasks/{id}/completion` | 任务司机提交出发、完成报到 |
 | `POST /tasks/{id}/cancel` | 管理员取消待执行任务 |
 
-`PUT /shifts` 示例 `{"driverId":1,"date":"2026-12-01","type":"LATE","startsAt":"2026-12-01T20:00:00","endsAt":"2026-12-02T04:00:00","expectedVersion":0}`。同一司机每天一个班次，开始日期与排班日期一致。默认早班 08:00–16:00，晚班 16:00–次日 00:00，休息 `REST` 无起止时间。自定义班次可跨午夜，最长 24 小时。北京时间今天及以后可保存，已打卡的班次保留原排班。
+司机账号启用且没有执行中任务或当前获批请假时，状态为 `IDLE`。派单还会校验车队启用、车辆绑定及计划时段冲突。运输任务继续记录实际出发与完成。
 
-新建传 `expectedVersion: 0`，编辑传上次读取的 `version`，成功后返回新版本。旧库既有排班从版本 1 开始，迁移前的编辑没有历史记录。历史日期与版本冲突分别返回 HTTP 409 和 `data.reason` 中的 `SHIFT_PAST_DATE`、`SHIFT_VERSION_CONFLICT`。工作班进入已登记的休息日会返回 `SHIFT_OVERLAPS_REST`，休息日覆盖已有工作班会返回 `REST_OVERLAPS_SHIFT`。两个工作班重叠会返回 `SHIFT_OVERLAPS_SHIFT`。时段仅在边界相接时可保存。
+请假示例 `{"type":"PERSONAL","startsAt":"2026-11-23T08:00:00","endsAt":"2026-11-23T16:00:00","reason":"个人事务"}`。类型支持 `PERSONAL`、`SICK`、`ANNUAL`、`OTHER`，审批正文如 `{"approved":true,"note":"同意"}`。已批准的请假与冲突的运输任务不能重叠。
 
-签到、签退示例 `{"shiftDate":"2026-11-22","position":{"latitude":24.48,"longitude":118.08}}`。可提前两小时签到，出勤统计以排班日期归属打卡，迟到和早退按排班起止时间判断。当前班有效、已签到且未签退，并且当前没有休息安排、获批请假或执行中任务时，运营车队的司机可进入派单候选。
+派任务示例 `{"driverId":1,"vehicleId":11,"type":"运输","description":"送货","startsAt":"2026-11-22T20:00:00","endsAt":"2026-11-24T08:00:00"}`。同一司机或车辆的任务时间不能重叠。司机在计划时段内用 `{"latitude":24.48,"longitude":118.08}` 报到出发，任务执行期间使用任务报到入口，长任务可跨天。任务状态为 `PENDING → RUNNING → COMPLETED`，取消为 `CANCELED`。
 
-请假示例 `{"type":"PERSONAL","startsAt":"2026-11-23T08:00:00","endsAt":"2026-11-23T16:00:00","reason":"个人事务"}`。类型支持 `PERSONAL`、`SICK`、`ANNUAL`、`OTHER`，审批正文如 `{"approved":true,"note":"同意"}`。已批准的请假与工作班次、冲突的运输任务不能重叠。
+### 任务冲突与分页
 
-派任务示例 `{"driverId":1,"vehicleId":11,"type":"运输","description":"送货","startsAt":"2026-11-22T20:00:00","endsAt":"2026-11-24T08:00:00"}`。同一司机或车辆的任务时间不能重叠。司机在计划时段内用 `{"latitude":24.48,"longitude":118.08}` 报到出发，任务执行期间使用任务报到入口，长任务可跨天。任务状态为 `PENDING → RUNNING → COMPLETED`，取消为 `CANCELED`。出勤合计取实际任务覆盖日期与打卡日期的并集，跨天任务和打卡同日只算一次，分别返回任务、打卡、迟到、早退、请假天数。日期范围含起点、不含终点，最长 366 天。
-
-### 任务冲突、分页与出勤边界
-
-任务、工作班和请假按北京时间 `[start, end)` 判定重叠。休息日覆盖当天 00:00 至次日 00:00。
+任务与获批请假按北京时间 `[start, end)` 判定重叠。
 待执行任务按计划时间检查，执行中任务从实际出发开始，检查范围覆盖计划结束和当前进度。
 车队停运后，管理员创建任务和司机出发都会返回 409，已出发的任务仍可报到完成。
-发生冲突时可读取响应的 `data.reason`，例如 `TASK_NOT_PENDING`、`TASK_OVERLAPS_REST`、
-`REST_OVERLAPS_TASK`、`LEAVE_OVERLAPS_SHIFT`、`SHIFT_OVERLAPS_LEAVE` 和 `FLEET_STOPPED`。
+发生冲突时可读取响应的 `data.reason`，例如 `TASK_NOT_PENDING`、`TASK_OVERLAPS_LEAVE`、`LEAVE_OVERLAPS_TASK` 和 `FLEET_STOPPED`。
 
 派单支持可选的 `Idempotency-Key` 请求头。响应丢失时，管理员用相同标识和同一份请求重试，
 返回原任务并只保留一次派单审计。相同标识搭配不同条件时返回 409，原因为 `TASK_REQUEST_KEY_REUSED`。
@@ -51,14 +41,12 @@
 
 原任务和请假列表保留数组响应。游标列表返回 `records`、`hasNext` 和 `nextCursor`，按 ID 倒序。
 下一页把 `nextCursor` 传为 `beforeId`。筛选状态变化时从首页刷新。
-出勤统计的 `end` 排他。打卡按班次日期、任务按实际报到区间归属，未出发即取消的任务不产生出勤。
-同日打卡和任务只合计一次。获批请假覆盖的自然日单独计数，可以与同一天的出勤同时计入各自指标。
 
 ## 司机档案与车辆绑定
 
 新增司机、变更所属车队时，目标车队须启用。已属于停用车队的司机可编辑一般档案。创建司机和保存档案分别使用 `POST /api/drivers` 和 `PUT /api/drivers/{id}`，保存档案时只按已持久化的车辆绑定返回结果。
 
-分配或换绑调用 `PATCH /api/drivers/{id}/vehicle?vehicleId=11`，需要司机已签到、当前在岗，且涉及的司机及车辆没有执行中的运输任务。省略 `vehicleId` 可解绑，执行中任务结束后才能解绑。工号与已有登录账号或工号冲突时返回 HTTP 409，`data.reason=EMPLOYEE_NO_CONFLICT`、`data.field=employeeNo`。其余档案业务异常沿用响应正文中的 `code`。
+分配或换绑调用 `PATCH /api/drivers/{id}/vehicle?vehicleId=11`，需要启用且空闲的司机，且涉及的司机及车辆没有执行中的运输任务。省略 `vehicleId` 可解绑，执行中任务结束后才能解绑。工号与已有登录账号或工号冲突时返回 HTTP 409，`data.reason=EMPLOYEE_NO_CONFLICT`、`data.field=employeeNo`。其余档案业务异常沿用响应正文中的 `code`。
 
 ## 保养维修和油耗
 

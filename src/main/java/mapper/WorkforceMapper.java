@@ -5,56 +5,12 @@ import dto.operations.Workforce.*;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
 @Mapper
 public interface WorkforceMapper {
-    Shift shift(@Param("driverId") long driverId, @Param("date") LocalDate date);
-
-    List<Shift> shifts(@Param("driverId") long driverId, @Param("start") LocalDate start, @Param("end") LocalDate end);
-
-    boolean shiftOverlap(@Param("driverId") long driverId,
-            @Param("date") LocalDate date,
-            @Param("start") LocalDateTime start,
-            @Param("end") LocalDateTime end);
-
-    void insertShift(@Param("driverId") long driverId,
-            @Param("fleetId") long fleetId,
-            @Param("date") LocalDate date,
-            @Param("type") ShiftType type,
-            @Param("start") LocalDateTime start,
-            @Param("end") LocalDateTime end);
-
-    int updateShift(@Param("id") long id, @Param("version") long version, @Param("fleetId") long fleetId,
-            @Param("type") ShiftType type, @Param("start") LocalDateTime start, @Param("end") LocalDateTime end);
-
-    boolean restOverlapExcept(@Param("driverId") long driverId, @Param("date") LocalDate date,
-            @Param("start") LocalDateTime start, @Param("end") LocalDateTime end);
-
-    Shift shiftById(@Param("id") long id);
-
-    void recordShiftRevision(@Param("before") Shift before, @Param("after") Shift after,
-            @Param("actor") long actor, @Param("at") LocalDateTime at);
-
-    List<ShiftRevision> shiftRevisions(@Param("id") long id);
-
-    Attendance attendance(@Param("shiftId") long shiftId);
-
-    List<Attendance> attendanceRange(@Param("driverId") long driverId, @Param("start") LocalDate start, @Param("end") LocalDate end);
-
-    void clockIn(@Param("shiftId") long shiftId,
-            @Param("now") LocalDateTime now,
-            @Param("position") Position position);
-
-    int clockOut(@Param("shiftId") long shiftId,
-            @Param("now") LocalDateTime now,
-            @Param("position") Position position);
-
-    boolean punchedOnDuty(@Param("id") long id, @Param("now") LocalDateTime now);
-
-    List<DutyDriver> onDuty(@Param("fleetId") Long fleetId,
+    List<AvailableDriver> availableDrivers(@Param("fleetId") Long fleetId,
             @Param("now") LocalDateTime now,
             @Param("offset") long offset,
             @Param("size") int size);
@@ -67,10 +23,6 @@ public interface WorkforceMapper {
             @Param("beforeId") Long beforeId,
             @Param("offset") long offset,
             @Param("size") int size);
-
-    List<Leave> approved(@Param("driverId") long driverId,
-            @Param("start") LocalDateTime start,
-            @Param("end") LocalDateTime end);
 
     boolean leaveOverlap(@Param("driverId") long driverId,
             @Param("exceptId") long exceptId,
@@ -103,11 +55,6 @@ public interface WorkforceMapper {
             @Param("offset") long offset,
             @Param("size") int size);
 
-    List<Task> actualTasks(@Param("driverId") long driverId,
-            @Param("start") LocalDateTime start,
-            @Param("end") LocalDateTime end,
-            @Param("now") LocalDateTime now);
-
     boolean taskConflict(@Param("driverId") long driverId,
             @Param("vehicleId") Long vehicleId,
             @Param("start") LocalDateTime start,
@@ -130,14 +77,6 @@ public interface WorkforceMapper {
     int finishTask(@Param("id") long id, @Param("now") LocalDateTime now, @Param("position") Position position);
 
     int cancelTask(@Param("id") long id, @Param("now") LocalDateTime now);
-
-    boolean restOverlap(@Param("driverId") long driverId,
-            @Param("start") LocalDateTime start,
-            @Param("end") LocalDateTime end);
-
-    boolean workShiftOverlap(@Param("driverId") long driverId,
-            @Param("start") LocalDateTime start,
-            @Param("end") LocalDateTime end);
 
     Task taskByRequest(@Param("actor") long actor, @Param("requestKey") String requestKey);
 }

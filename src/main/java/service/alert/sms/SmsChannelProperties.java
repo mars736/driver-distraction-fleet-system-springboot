@@ -8,9 +8,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @Setter
 @ConfigurationProperties("sms")
 public class SmsChannelProperties {
-    public enum Mode { SIMULATED, ALIYUN }
+    public enum Mode { DISABLED, ALIYUN }
 
-    private Mode mode = Mode.SIMULATED;
+    private Mode mode = Mode.DISABLED;
     private final Aliyun aliyun = new Aliyun();
 
     @Getter

@@ -76,7 +76,8 @@ public class RecognitionQueryService {
         LocalDateTime start = parseTime(request.getStartTime()), end = parseTime(request.getEndTime());
         if (start != null && end != null && !start.isBefore(end)) { throw new BusinessException(400, "startTime 必须早于 endTime"); }
         return new RecognitionQueryFilter(request.getFleetId(), request.getVehicleId(), request.getDriverId(),
-                request.getCameraId(), owner, request.getBehaviorCode(), request.getOod(), request.getParticipated(), start, end);
+                request.getCameraId(), owner, request.getBehaviorCode(), request.isDistractedOnly(), request.getOod(),
+                request.getParticipated(), start, end);
     }
 
     private RecognitionView accessible(long id, Long owner) {

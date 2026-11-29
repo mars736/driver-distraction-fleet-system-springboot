@@ -19,16 +19,11 @@ import org.springframework.transaction.annotation.Transactional;
 import service.audit.OperationAction;
 import service.audit.OperationLogService;
 
-import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
-import java.util.TreeSet;
-import java.util.function.Function;
 import java.util.function.ToLongFunction;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 import static dto.operations.TransportOrders.ConflictReason.DRIVER_NOT_ELIGIBLE;
 import static service.operations.OperationsAccess.*;
@@ -46,94 +41,10 @@ public class WorkforceService {
     private final OperationsRecordMapper records;
     private final OperationLogService audit;
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Shift saveShift(ShiftRequest input) {
-        long actor = admin().userId();
-        var driver = lockDriver(input.driverId());
-        LocalDate date = input.date();
-        check(date.getYear() >= 1000 && date.getYear() <= 9998, 400, "排班日期无效");
-        var at = now();
-        require(!date.isBefore(at.toLocalDate()), SHIFT_PAST_DATE);
-        var before = mapper.shift(driver.getId(), date);
-        require(input.expectedVersion() == (before == null ? 0L : before.version()), SHIFT_VERSION_CONFLICT);
-        check(before == null || mapper.attendance(before.id()) == null, 409, "已有打卡记录的班次不能修改");
-
-        LocalDateTime start = input.startsAt();
-        LocalDateTime end = input.endsAt();
-        if (input.type() == ShiftType.REST) {
-            check(start == null && end == null, 400, "休息班次不填写起止时间");
-            var restStart = date.atStartOfDay();
-            var restEnd = restStart.plusDays(1);
-            require(!mapper.shiftOverlap(driver.getId(), date, restStart, restEnd), REST_OVERLAPS_SHIFT);
-            require(!mapper.taskConflict(driver.getId(), null, restStart, restEnd, at),
-                    REST_OVERLAPS_TASK);
-        } else {
-            if (start == null && end == null) {
-                start = date.atTime(input.type() == ShiftType.EARLY ? 8 : 16, 0);
-                end = start.plusHours(8);
-            }
-            window(start, end, 1);
-            check(start.toLocalDate().equals(date), 400, "班次开始时间应在排班当天");
-            require(!mapper.restOverlapExcept(driver.getId(), date, start, end), SHIFT_OVERLAPS_REST);
-            require(!mapper.shiftOverlap(driver.getId(), date, start, end), SHIFT_OVERLAPS_SHIFT);
-            require(!mapper.leaveOverlap(driver.getId(), 0, start, end), SHIFT_OVERLAPS_LEAVE);
-        }
-        if (before == null) {
-            mapper.insertShift(driver.getId(), driver.getFleetId(), date, input.type(), start, end);
-        } else {
-            require(mapper.updateShift(before.id(), before.version(), driver.getFleetId(), input.type(), start, end) == 1,
-                    SHIFT_VERSION_CONFLICT);
-        }
-        var result = mapper.shift(driver.getId(), date);
-        mapper.recordShiftRevision(before, result, actor, at);
-        audit.success(OperationAction.SHIFT_SAVE, result.id(), driver.getFleetId(), input.type().name());
-        return result;
-    }
-
-    public List<ShiftRevision> shiftHistory(long id) {
-        admin();
-        check(mapper.shiftById(id) != null, 404, "排班不存在");
-        return mapper.shiftRevisions(id);
-    }
-
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public List<ShiftAttendance> schedule(Long requested, LocalDate start, LocalDate end) {
-        long driver = driverScope(requested);
-        dateRange(start, end);
-        var attendance = mapper.attendanceRange(driver, start, end).stream()
-                .collect(Collectors.toMap(Attendance::shiftId, Function.identity()));
-        return mapper.shifts(driver, start, end).stream()
-                .map(shift -> new ShiftAttendance(shift, attendance.get(shift.id()))).toList();
-    }
-
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Attendance punch(Punch input, boolean entering) {
-        var driver = lockDriver(driver().userId());
-        var shift = mapper.shift(driver.getId(), input.shiftDate());
-        check(shift != null && shift.shiftType() != ShiftType.REST, 404, "该日没有需要打卡的班次");
-        var current = mapper.attendance(shift.id());
-        if (entering && current != null || !entering && current != null && current.clockOutAt() != null) {
-            return current;
-        }
-        validPosition(input.position());
-        var at = now();
-        check(!mapper.runningDriver(driver.getId()), 409, "运输任务执行中，请使用任务报到入口");
-        if (entering) {
-            check(!at.isBefore(shift.startsAt().minusHours(2)) && at.isBefore(shift.endsAt()), 409, "当前不在签到时间内");
-            check(!mapper.onLeave(driver.getId(), at), 409, "当前处于已批准的请假时段");
-            mapper.clockIn(shift.id(), at, input.position());
-        } else {
-            check(current != null && !at.isBefore(current.clockInAt()), 409, "请先签到再签退");
-            check(mapper.clockOut(shift.id(), at, input.position()) == 1, 409, "签到记录已变更");
-        }
-        audit.success(OperationAction.SHIFT_PUNCH, shift.id(), driver.getFleetId(), entering ? "IN" : "OUT");
-        return mapper.attendance(shift.id());
-    }
-
-    public List<DutyDriver> onDuty(Long fleetId, int page, int size) {
+    public List<AvailableDriver> availableDrivers(Long fleetId, int page, int size) {
         admin();
         check(fleetId == null || fleetId > 0, 400, "车队 ID 无效");
-        return mapper.onDuty(fleetId, now(), offset(page, size), size);
+        return mapper.availableDrivers(fleetId, now(), offset(page, size), size);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -160,7 +71,6 @@ public class WorkforceService {
         var at = now();
         if (input.approved()) {
             check(!mapper.leaveOverlap(leave.driverId(), id, leave.startsAt(), leave.endsAt()), 409, "已有重叠的获批请假");
-            require(!mapper.workShiftOverlap(leave.driverId(), leave.startsAt(), leave.endsAt()), LEAVE_OVERLAPS_SHIFT);
             require(!mapper.taskConflict(leave.driverId(), null, leave.startsAt(), leave.endsAt(), at), LEAVE_OVERLAPS_TASK);
         }
         var status = input.approved() ? LeaveStatus.APPROVED : LeaveStatus.REJECTED;
@@ -230,12 +140,8 @@ public class WorkforceService {
         verifyBinding(driver, vehicle);
         var at = now();
         check(input.endsAt().isAfter(at), 400, "任务结束时间应晚于当前时间");
-        var today = at.toLocalDate().atStartOfDay();
-        require(!mapper.restOverlap(driver.getId(), today, today.plusDays(1))
-                && !mapper.restOverlap(driver.getId(), input.startsAt(), input.endsAt()), TASK_OVERLAPS_REST);
-        check(mapper.punchedOnDuty(driver.getId(), at)
-                && !mapper.onLeave(driver.getId(), at), 409, "司机当前不在岗");
-        require(!mapper.leaveOverlap(driver.getId(), 0, input.startsAt(), input.endsAt()), TASK_OVERLAPS_LEAVE);
+        require(!mapper.onLeave(driver.getId(), at)
+                && !mapper.leaveOverlap(driver.getId(), 0, input.startsAt(), input.endsAt()), TASK_OVERLAPS_LEAVE);
         check(!mapper.running(driver.getId(), vehicle, 0)
                 && !mapper.taskConflict(driver.getId(), vehicle, input.startsAt(), input.endsAt(), at),
                 409, "司机或车辆已有冲突任务");
@@ -279,7 +185,6 @@ public class WorkforceService {
             verifyDispatchFleet(fleet, driver);
             verifyBinding(driver, task.vehicleId());
             check(!at.isBefore(task.startsAt()) && at.isBefore(task.endsAt()), 409, "任务暂不可出发");
-            require(!mapper.restOverlap(driver.getId(), at, task.endsAt()), TASK_OVERLAPS_REST);
             require(!mapper.leaveOverlap(driver.getId(), 0, at, task.endsAt()), TASK_OVERLAPS_LEAVE);
             check(!mapper.running(driver.getId(), task.vehicleId(), id), 409, "已有执行中任务");
             check(mapper.depart(id, at, position) == 1, 409, "任务状态已变更");
@@ -331,9 +236,12 @@ public class WorkforceService {
     public DutyStatus dutyStatus(Long requestedDriver) {
         long id = driverScope(requestedDriver);
         var at = now();
+        var driver = users.selectById(id);
+        check(driver != null && CommonConstant.ROLE_DRIVER.equals(driver.getRole()), 404, "司机不存在");
         if (mapper.runningDriver(id)) { return DutyStatus.ON_TASK; }
+        if (!Boolean.TRUE.equals(driver.getEnabled())) { return DutyStatus.DISABLED; }
         if (mapper.onLeave(id, at)) { return DutyStatus.ON_LEAVE; }
-        return mapper.punchedOnDuty(id, at) ? DutyStatus.ON_DUTY : DutyStatus.OFF_DUTY;
+        return DutyStatus.IDLE;
     }
 
     private static Long listDriver(Long requested, Long fleetId) {
@@ -343,47 +251,6 @@ public class WorkforceService {
         }
         check(fleetId == null, 400, "司机端按本人查询");
         return driverScope(requested);
-    }
-
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public Totals totals(Long requested, LocalDate start, LocalDate end) {
-        long driver = driverScope(requested);
-        dateRange(start, end);
-        var at = now();
-        var startAt = start.atStartOfDay();
-        var endAt = end.atStartOfDay();
-        var tasks = new TreeSet<LocalDate>();
-        for (var task : mapper.actualTasks(driver, startAt, endAt, at)) {
-            addDates(tasks, start, end, task.departedAt(), task.endedAt() == null ? at : task.endedAt());
-        }
-        var leaves = new TreeSet<LocalDate>();
-        for (var leave : mapper.approved(driver, startAt, endAt)) {
-            addDates(leaves, start, end, leave.startsAt(), leave.endsAt());
-        }
-        var attendance = mapper.attendanceRange(driver, start, end).stream()
-                .collect(Collectors.toMap(Attendance::shiftId, Function.identity()));
-        var attended = new TreeSet<>(tasks);
-        int punched = 0, late = 0, early = 0;
-        for (var shift : mapper.shifts(driver, start, end)) {
-            var punch = attendance.get(shift.id());
-            if (punch == null) { continue; }
-            attended.add(shift.shiftDate());
-            punched++;
-            if (punch.clockInAt().isAfter(shift.startsAt())) { late++; }
-            if (punch.clockOutAt() != null && punch.clockOutAt().isBefore(shift.endsAt())) { early++; }
-        }
-        return new Totals(driver, start, end, attended.size(), tasks.size(), punched, late, early, leaves.size(),
-                List.copyOf(attended));
-    }
-
-    private static void addDates(TreeSet<LocalDate> dates, LocalDate start, LocalDate end,
-                                 LocalDateTime first, LocalDateTime until) {
-        if (!first.isBefore(until)) { return; }
-        LocalDate day = first.toLocalDate().isBefore(start) ? start : first.toLocalDate();
-        while (day.isBefore(end) && day.atStartOfDay().isBefore(until)) {
-            dates.add(day);
-            day = day.plusDays(1);
-        }
     }
 
     private static void validPosition(Position position) {

@@ -147,10 +147,8 @@ public class DriverService {
         }
         if (vehicleId != null) {
             var at = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
-            var today = at.toLocalDate().atStartOfDay();
-            if (!Boolean.TRUE.equals(user.getEnabled()) || !workforce.punchedOnDuty(id, at)
-                    || workforce.onLeave(id, at) || workforce.restOverlap(id, today, today.plusDays(1))) {
-                throw new BusinessException(409, "司机须启用且在岗才能分配车辆");
+            if (!Boolean.TRUE.equals(user.getEnabled()) || workforce.onLeave(id, at)) {
+                throw new BusinessException(409, "仅可为启用且空闲的司机分配车辆");
             }
         }
         userMapper.updateVehicleId(id, vehicleId);

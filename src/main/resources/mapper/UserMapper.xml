@@ -118,7 +118,6 @@
             OR EXISTS(SELECT 1 FROM recognition_record WHERE driver_id = #{id})
             OR EXISTS(SELECT 1 FROM alert_appeal WHERE driver_id = #{id})
             OR EXISTS(SELECT 1 FROM transport_task WHERE driver_id = #{id})
-            OR EXISTS(SELECT 1 FROM driver_shift WHERE driver_id = #{id})
             OR EXISTS(SELECT 1 FROM driver_leave WHERE driver_id = #{id})
             OR EXISTS(SELECT 1 FROM vehicle_telemetry WHERE driver_id = #{id})
             OR EXISTS(SELECT 1 FROM operation_log WHERE actor_id = #{id})

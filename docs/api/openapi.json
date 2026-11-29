@@ -2,7 +2,7 @@
   "openapi" : "3.0.1",
   "info" : {
     "title" : "驾驶员分心识别与车队管理 API",
-    "version" : "2026-11-28",
+    "version" : "2026-12-01",
     "description" : "从验收分支的 Spring MVC 路由和 DTO 导出。目标服务地址以部署配置为准。部分档案接口会用 HTTP 200 返回非 200 的业务 code，请同时检查响应正文。"
   },
   "paths" : {
@@ -181,271 +181,6 @@
             }
           }
         }
-      }
-    },
-    "/api/operations/workforce/shifts" : {
-      "get" : {
-        "tags" : [ "workforce-controller" ],
-        "operationId" : "schedule",
-        "parameters" : [ {
-          "name" : "driverId",
-          "in" : "query",
-          "required" : false,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        }, {
-          "name" : "start",
-          "in" : "query",
-          "required" : true,
-          "schema" : {
-            "type" : "string",
-            "format" : "date"
-          }
-        }, {
-          "name" : "end",
-          "in" : "query",
-          "required" : true,
-          "schema" : {
-            "type" : "string",
-            "format" : "date"
-          }
-        } ],
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResultListShiftAttendance"
-                }
-              }
-            }
-          },
-          "401" : {
-            "description" : "未登录或令牌失效",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "403" : {
-            "description" : "权限不足",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "default" : {
-            "description" : "业务或请求错误，使用 code、message、data 响应",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "put" : {
-        "tags" : [ "workforce-controller" ],
-        "operationId" : "shift",
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/ShiftRequest"
-              },
-              "examples" : {
-                "create" : {
-                  "summary" : "首次排班",
-                  "value" : {
-                    "driverId" : 1,
-                    "date" : "2030-12-01",
-                    "type" : "LATE",
-                    "startsAt" : "2030-12-01T20:00:00",
-                    "endsAt" : "2030-12-02T04:00:00",
-                    "expectedVersion" : 0
-                  }
-                },
-                "update" : {
-                  "summary" : "编辑当前版本为 1 的班次",
-                  "value" : {
-                    "driverId" : 1,
-                    "date" : "2030-12-01",
-                    "type" : "LATE",
-                    "startsAt" : "2030-12-01T20:00:00",
-                    "endsAt" : "2030-12-02T00:00:00",
-                    "expectedVersion" : 1
-                  }
-                }
-              }
-            }
-          },
-          "required" : true
-        },
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResultShift"
-                }
-              }
-            }
-          },
-          "401" : {
-            "description" : "未登录或令牌失效",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "403" : {
-            "description" : "权限不足",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "default" : {
-            "description" : "业务或请求错误，使用 code、message、data 响应",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "409" : {
-            "description" : "排班与当前版本、日期或业务安排冲突，或班次已有打卡记录",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "type" : "object",
-                  "required" : [ "code", "message", "data" ],
-                  "properties" : {
-                    "code" : {
-                      "type" : "integer",
-                      "enum" : [ 409 ]
-                    },
-                    "message" : {
-                      "type" : "string"
-                    },
-                    "data" : {
-                      "type" : "object",
-                      "required" : [ "reason" ],
-                      "properties" : {
-                        "reason" : {
-                          "type" : "string",
-                          "enum" : [ "REST_OVERLAPS_SHIFT", "REST_OVERLAPS_TASK", "SHIFT_OVERLAPS_LEAVE", "SHIFT_OVERLAPS_REST", "SHIFT_OVERLAPS_SHIFT", "SHIFT_PAST_DATE", "SHIFT_VERSION_CONFLICT" ]
-                        }
-                      },
-                      "nullable" : true
-                    }
-                  }
-                },
-                "examples" : {
-                  "REST_OVERLAPS_SHIFT" : {
-                    "summary" : "休息日与跨夜工作班次重叠",
-                    "value" : {
-                      "code" : 409,
-                      "message" : "休息日与跨夜工作班次重叠",
-                      "data" : {
-                        "reason" : "REST_OVERLAPS_SHIFT"
-                      }
-                    }
-                  },
-                  "REST_OVERLAPS_TASK" : {
-                    "summary" : "休息日与未完成的运输任务重叠",
-                    "value" : {
-                      "code" : 409,
-                      "message" : "休息日与未完成的运输任务重叠",
-                      "data" : {
-                        "reason" : "REST_OVERLAPS_TASK"
-                      }
-                    }
-                  },
-                  "SHIFT_OVERLAPS_LEAVE" : {
-                    "summary" : "工作班次与已批准请假重叠",
-                    "value" : {
-                      "code" : 409,
-                      "message" : "工作班次与已批准请假重叠",
-                      "data" : {
-                        "reason" : "SHIFT_OVERLAPS_LEAVE"
-                      }
-                    }
-                  },
-                  "SHIFT_OVERLAPS_REST" : {
-                    "summary" : "工作班次与休息日重叠",
-                    "value" : {
-                      "code" : 409,
-                      "message" : "工作班次与休息日重叠",
-                      "data" : {
-                        "reason" : "SHIFT_OVERLAPS_REST"
-                      }
-                    }
-                  },
-                  "SHIFT_OVERLAPS_SHIFT" : {
-                    "summary" : "班次与相邻日期的排班重叠",
-                    "value" : {
-                      "code" : 409,
-                      "message" : "班次与相邻日期的排班重叠",
-                      "data" : {
-                        "reason" : "SHIFT_OVERLAPS_SHIFT"
-                      }
-                    }
-                  },
-                  "SHIFT_PAST_DATE" : {
-                    "summary" : "历史排班不可修改或补录",
-                    "value" : {
-                      "code" : 409,
-                      "message" : "历史排班不可修改或补录",
-                      "data" : {
-                        "reason" : "SHIFT_PAST_DATE"
-                      }
-                    }
-                  },
-                  "SHIFT_VERSION_CONFLICT" : {
-                    "summary" : "排班已被修改，请刷新",
-                    "value" : {
-                      "code" : 409,
-                      "message" : "排班已被修改，请刷新",
-                      "data" : {
-                        "reason" : "SHIFT_VERSION_CONFLICT"
-                      }
-                    }
-                  },
-                  "attendanceExists" : {
-                    "summary" : "班次已有打卡记录",
-                    "value" : {
-                      "code" : 409,
-                      "message" : "已有打卡记录的班次不能修改",
-                      "data" : null
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "description" : "首次创建 expectedVersion=0；更新传当前 version。同一司机按北京时间检查跨夜工作与休息。"
       }
     },
     "/api/operations/violation-dispatch/operator-position" : {
@@ -2624,122 +2359,6 @@
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ResultLeave"
-                }
-              }
-            }
-          },
-          "401" : {
-            "description" : "未登录或令牌失效",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "403" : {
-            "description" : "权限不足",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "default" : {
-            "description" : "业务或请求错误，使用 code、message、data 响应",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/operations/workforce/attendance/out" : {
-      "post" : {
-        "tags" : [ "workforce-controller" ],
-        "operationId" : "clockOut",
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/Punch"
-              }
-            }
-          },
-          "required" : true
-        },
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResultAttendance"
-                }
-              }
-            }
-          },
-          "401" : {
-            "description" : "未登录或令牌失效",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "403" : {
-            "description" : "权限不足",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "default" : {
-            "description" : "业务或请求错误，使用 code、message、data 响应",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/operations/workforce/attendance/in" : {
-      "post" : {
-        "tags" : [ "workforce-controller" ],
-        "operationId" : "clockIn",
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/Punch"
-              }
-            }
-          },
-          "required" : true
-        },
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResultAttendance"
                 }
               }
             }
@@ -5723,6 +5342,122 @@
         }
       }
     },
+    "/api/agent/v1/orders/preview" : {
+      "post" : {
+        "tags" : [ "dify-agent-controller" ],
+        "operationId" : "order",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/Draft"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ResultPreviewDraft"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "未登录或令牌失效",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "权限不足",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "业务或请求错误，使用 code、message、data 响应",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/v1/confirm" : {
+      "post" : {
+        "tags" : [ "dify-agent-controller" ],
+        "operationId" : "confirm",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ConfirmRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ResultConfirmation"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "未登录或令牌失效",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "权限不足",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "业务或请求错误，使用 code、message、data 响应",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/vehicles/{id}/monitor-enabled" : {
       "patch" : {
         "tags" : [ "vehicle-controller" ],
@@ -5979,7 +5714,7 @@
             }
           }
         },
-        "description" : "省略 vehicleId 表示解绑，分配车辆要求司机在岗。正在执行任务时返回业务 code=409。"
+        "description" : "省略 vehicleId 表示解绑，分配车辆要求司机账号启用且处于空闲状态。正在执行任务时返回业务 code=409。"
       }
     },
     "/api/drivers/{id}/status" : {
@@ -7399,138 +7134,6 @@
         }
       }
     },
-    "/api/operations/workforce/shifts/{id}/history" : {
-      "get" : {
-        "tags" : [ "workforce-controller" ],
-        "operationId" : "shiftHistory",
-        "parameters" : [ {
-          "name" : "id",
-          "in" : "path",
-          "required" : true,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        } ],
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResultListShiftRevision"
-                }
-              }
-            }
-          },
-          "401" : {
-            "description" : "未登录或令牌失效",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "403" : {
-            "description" : "权限不足",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "default" : {
-            "description" : "业务或请求错误，使用 code、message、data 响应",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/operations/workforce/on-duty" : {
-      "get" : {
-        "tags" : [ "workforce-controller" ],
-        "operationId" : "onDuty",
-        "parameters" : [ {
-          "name" : "fleetId",
-          "in" : "query",
-          "required" : false,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        }, {
-          "name" : "page",
-          "in" : "query",
-          "required" : false,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int32",
-            "default" : 1
-          }
-        }, {
-          "name" : "pageSize",
-          "in" : "query",
-          "required" : false,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int32",
-            "default" : 20
-          }
-        } ],
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResultListDutyDriver"
-                }
-              }
-            }
-          },
-          "401" : {
-            "description" : "未登录或令牌失效",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "403" : {
-            "description" : "权限不足",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "default" : {
-            "description" : "业务或请求错误，使用 code、message、data 响应",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/operations/workforce/leaves/{id}" : {
       "get" : {
         "tags" : [ "workforce-controller" ],
@@ -7678,12 +7281,12 @@
         }
       }
     },
-    "/api/operations/workforce/attendance/summary" : {
+    "/api/operations/workforce/available-drivers" : {
       "get" : {
         "tags" : [ "workforce-controller" ],
-        "operationId" : "totals",
+        "operationId" : "availableDrivers",
         "parameters" : [ {
-          "name" : "driverId",
+          "name" : "fleetId",
           "in" : "query",
           "required" : false,
           "schema" : {
@@ -7691,20 +7294,22 @@
             "format" : "int64"
           }
         }, {
-          "name" : "start",
+          "name" : "page",
           "in" : "query",
-          "required" : true,
+          "required" : false,
           "schema" : {
-            "type" : "string",
-            "format" : "date"
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 1
           }
         }, {
-          "name" : "end",
+          "name" : "pageSize",
           "in" : "query",
-          "required" : true,
+          "required" : false,
           "schema" : {
-            "type" : "string",
-            "format" : "date"
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 20
           }
         } ],
         "responses" : {
@@ -7713,7 +7318,7 @@
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ResultTotals"
+                  "$ref" : "#/components/schemas/ResultListAvailableDriver"
                 }
               }
             }
@@ -9613,6 +9218,467 @@
           }
         }
       }
+    },
+    "/api/agent/v1/violations" : {
+      "get" : {
+        "tags" : [ "dify-agent-controller" ],
+        "operationId" : "violations",
+        "parameters" : [ {
+          "name" : "startDate",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        }, {
+          "name" : "endDate",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        }, {
+          "name" : "fleetId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "minimum" : 0,
+            "exclusiveMinimum" : true,
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }, {
+          "name" : "fleetIds",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "maxItems" : 50,
+            "minItems" : 1,
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int64"
+            }
+          }
+        }, {
+          "name" : "driverId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "minimum" : 0,
+            "exclusiveMinimum" : true,
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }, {
+          "name" : "driverIds",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "maxItems" : 500,
+            "minItems" : 1,
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int64"
+            }
+          }
+        }, {
+          "name" : "top",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "maximum" : 50,
+            "minimum" : 1,
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 10
+          }
+        }, {
+          "name" : "page",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "minimum" : 1,
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 1
+          }
+        }, {
+          "name" : "pageSize",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "maximum" : 100,
+            "minimum" : 1,
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 20
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ResultViolationSummary"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "未登录或令牌失效",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "权限不足",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "业务或请求错误，使用 code、message、data 响应",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/v1/orders/{id}/candidates" : {
+      "get" : {
+        "tags" : [ "dify-agent-controller" ],
+        "operationId" : "orderCandidates",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "minimum" : 0,
+            "exclusiveMinimum" : true,
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }, {
+          "name" : "page",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "minimum" : 1,
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 1
+          }
+        }, {
+          "name" : "pageSize",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "maximum" : 100,
+            "minimum" : 1,
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 20
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ResultPageResultTransportOrderCandidate"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "未登录或令牌失效",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "权限不足",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "业务或请求错误，使用 code、message、data 响应",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/v1/orders/drafts/{draftId}/candidates" : {
+      "get" : {
+        "tags" : [ "dify-agent-controller" ],
+        "operationId" : "orderDraftCandidates",
+        "parameters" : [ {
+          "name" : "draftId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "pattern" : "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+            "type" : "string"
+          }
+        }, {
+          "name" : "driverId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "minimum" : 0,
+            "exclusiveMinimum" : true,
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }, {
+          "name" : "page",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "minimum" : 1,
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 1
+          }
+        }, {
+          "name" : "pageSize",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "maximum" : 100,
+            "minimum" : 1,
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 20
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ResultPageResultTransportOrderCandidate"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "未登录或令牌失效",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "权限不足",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "业务或请求错误，使用 code、message、data 响应",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/v1/fleets" : {
+      "get" : {
+        "tags" : [ "dify-agent-controller" ],
+        "operationId" : "fleets_1",
+        "parameters" : [ {
+          "name" : "offset",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "minimum" : 0,
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 0
+          }
+        }, {
+          "name" : "limit",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "maximum" : 100,
+            "minimum" : 1,
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 50
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ResultCatalogFleetOption"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "未登录或令牌失效",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "权限不足",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "业务或请求错误，使用 code、message、data 响应",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/v1/drivers" : {
+      "get" : {
+        "tags" : [ "dify-agent-controller" ],
+        "operationId" : "drivers",
+        "parameters" : [ {
+          "name" : "fleetId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "minimum" : 0,
+            "exclusiveMinimum" : true,
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }, {
+          "name" : "offset",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "minimum" : 0,
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 0
+          }
+        }, {
+          "name" : "limit",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "maximum" : 100,
+            "minimum" : 1,
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 50
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ResultCatalogDriverOption"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "未登录或令牌失效",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "权限不足",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "业务或请求错误，使用 code、message、data 响应",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components" : {
@@ -9682,88 +9748,6 @@
           },
           "data" : {
             "$ref" : "#/components/schemas/Vehicle"
-          }
-        }
-      },
-      "ShiftRequest" : {
-        "required" : [ "date", "driverId", "expectedVersion", "type" ],
-        "type" : "object",
-        "properties" : {
-          "driverId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "date" : {
-            "type" : "string",
-            "format" : "date"
-          },
-          "type" : {
-            "type" : "string",
-            "enum" : [ "EARLY", "LATE", "REST" ]
-          },
-          "startsAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "endsAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "expectedVersion" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        }
-      },
-      "ResultShift" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "$ref" : "#/components/schemas/Shift"
-          }
-        }
-      },
-      "Shift" : {
-        "type" : "object",
-        "properties" : {
-          "id" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "driverId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "fleetId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "shiftDate" : {
-            "type" : "string",
-            "format" : "date"
-          },
-          "shiftType" : {
-            "type" : "string",
-            "enum" : [ "EARLY", "LATE", "REST" ]
-          },
-          "startsAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "endsAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "version" : {
-            "type" : "integer",
-            "format" : "int64"
           }
         }
       },
@@ -9847,6 +9831,15 @@
           "expectedVersion" : {
             "type" : "integer",
             "format" : "int64"
+          },
+          "dispatchFleetIds" : {
+            "maxItems" : 50,
+            "minItems" : 0,
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int64"
+            }
           }
         }
       },
@@ -10831,67 +10824,6 @@
           }
         }
       },
-      "Punch" : {
-        "required" : [ "position", "shiftDate" ],
-        "type" : "object",
-        "properties" : {
-          "shiftDate" : {
-            "type" : "string",
-            "format" : "date"
-          },
-          "position" : {
-            "$ref" : "#/components/schemas/Position"
-          }
-        }
-      },
-      "Attendance" : {
-        "type" : "object",
-        "properties" : {
-          "shiftId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "clockInAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "clockInLat" : {
-            "type" : "number",
-            "format" : "double"
-          },
-          "clockInLon" : {
-            "type" : "number",
-            "format" : "double"
-          },
-          "clockOutAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "clockOutLat" : {
-            "type" : "number",
-            "format" : "double"
-          },
-          "clockOutLon" : {
-            "type" : "number",
-            "format" : "double"
-          }
-        }
-      },
-      "ResultAttendance" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "$ref" : "#/components/schemas/Attendance"
-          }
-        }
-      },
       "ResultWorkOrder" : {
         "type" : "object",
         "properties" : {
@@ -11230,6 +11162,18 @@
           "requirement" : {
             "type" : "string",
             "enum" : [ "NORMAL", "HIGH" ]
+          },
+          "dispatchFleetIds" : {
+            "maxItems" : 50,
+            "minItems" : 0,
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int64"
+            }
+          },
+          "allDispatchFleets" : {
+            "type" : "boolean"
           }
         }
       },
@@ -12045,6 +11989,77 @@
           }
         }
       },
+      "PreviewDraft" : {
+        "type" : "object",
+        "properties" : {
+          "draftId" : {
+            "type" : "string"
+          },
+          "expiresAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "preview" : {
+            "$ref" : "#/components/schemas/Draft"
+          }
+        }
+      },
+      "ResultPreviewDraft" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PreviewDraft"
+          }
+        }
+      },
+      "ConfirmRequest" : {
+        "required" : [ "draftId" ],
+        "type" : "object",
+        "properties" : {
+          "draftId" : {
+            "minLength" : 1,
+            "pattern" : "[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+            "type" : "string"
+          }
+        }
+      },
+      "Confirmation" : {
+        "type" : "object",
+        "properties" : {
+          "draftId" : {
+            "type" : "string"
+          },
+          "action" : {
+            "type" : "string",
+            "enum" : [ "ORDER" ]
+          },
+          "result" : {
+            "type" : "object"
+          }
+        }
+      },
+      "ResultConfirmation" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/Confirmation"
+          }
+        }
+      },
       "CameraSampleIntervalRequest" : {
         "required" : [ "configVersion", "sampleIntervalSeconds" ],
         "type" : "object",
@@ -12661,6 +12676,9 @@
             "pattern" : "c[0-9]",
             "type" : "string"
           },
+          "distractedOnly" : {
+            "type" : "boolean"
+          },
           "ood" : {
             "type" : "boolean"
           },
@@ -12958,141 +12976,7 @@
           },
           "data" : {
             "type" : "string",
-            "enum" : [ "OFF_DUTY", "ON_DUTY", "ON_LEAVE", "ON_TASK" ]
-          }
-        }
-      },
-      "ResultListShiftAttendance" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/ShiftAttendance"
-            }
-          }
-        }
-      },
-      "ShiftAttendance" : {
-        "type" : "object",
-        "properties" : {
-          "shift" : {
-            "$ref" : "#/components/schemas/Shift"
-          },
-          "attendance" : {
-            "$ref" : "#/components/schemas/Attendance"
-          }
-        }
-      },
-      "ResultListShiftRevision" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/ShiftRevision"
-            }
-          }
-        }
-      },
-      "ShiftRevision" : {
-        "type" : "object",
-        "properties" : {
-          "id" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "shiftId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "version" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "operatorId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "changedAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "beforeType" : {
-            "type" : "string",
-            "enum" : [ "EARLY", "LATE", "REST" ]
-          },
-          "beforeStartsAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "beforeEndsAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "afterType" : {
-            "type" : "string",
-            "enum" : [ "EARLY", "LATE", "REST" ]
-          },
-          "afterStartsAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "afterEndsAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "DutyDriver" : {
-        "type" : "object",
-        "properties" : {
-          "driverId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "fleetId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "name" : {
-            "type" : "string"
-          },
-          "vehicleId" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        }
-      },
-      "ResultListDutyDriver" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/DutyDriver"
-            }
+            "enum" : [ "IDLE", "ON_TASK", "ON_LEAVE", "DISABLED" ]
           }
         }
       },
@@ -13147,7 +13031,27 @@
           }
         }
       },
-      "ResultTotals" : {
+      "AvailableDriver" : {
+        "type" : "object",
+        "properties" : {
+          "driverId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "fleetId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "vehicleId" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }
+      },
+      "ResultListAvailableDriver" : {
         "type" : "object",
         "properties" : {
           "code" : {
@@ -13158,54 +13062,9 @@
             "type" : "string"
           },
           "data" : {
-            "$ref" : "#/components/schemas/Totals"
-          }
-        }
-      },
-      "Totals" : {
-        "type" : "object",
-        "properties" : {
-          "driverId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "start" : {
-            "type" : "string",
-            "format" : "date"
-          },
-          "end" : {
-            "type" : "string",
-            "format" : "date"
-          },
-          "attendedDays" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "taskDays" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "punchDays" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "lateDays" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "earlyLeaveDays" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "leaveDays" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "attendedDates" : {
             "type" : "array",
             "items" : {
-              "type" : "string",
-              "format" : "date"
+              "$ref" : "#/components/schemas/AvailableDriver"
             }
           }
         }
@@ -13704,6 +13563,13 @@
             "items" : {
               "$ref" : "#/components/schemas/AssignmentHistory"
             }
+          },
+          "dispatchFleetIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int64"
+            }
           }
         }
       },
@@ -13775,6 +13641,13 @@
             "type" : "string",
             "enum" : [ "ORDER_VERSION_CONFLICT", "ORDER_NOT_DISPATCHABLE", "ORDER_REQUEST_KEY_REUSED", "RATING_UNAVAILABLE", "RATING_BELOW_REQUIREMENT", "DRIVER_NOT_ELIGIBLE", null ],
             "nullable" : true
+          },
+          "fleetId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "fleetName" : {
+            "type" : "string"
           }
         }
       },
@@ -15229,6 +15102,279 @@
             "maxLength" : 40,
             "minLength" : 0,
             "type" : "string"
+          }
+        }
+      },
+      "ArchiveCoverage" : {
+        "type" : "object",
+        "properties" : {
+          "latestBatchSyncedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "pendingEvents" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "backfillComplete" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "Bucket" : {
+        "type" : "object",
+        "properties" : {
+          "label" : {
+            "type" : "string"
+          },
+          "count" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }
+      },
+      "DriverCount" : {
+        "type" : "object",
+        "properties" : {
+          "driverId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "driverName" : {
+            "type" : "string"
+          },
+          "count" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }
+      },
+      "FleetViolationCount" : {
+        "type" : "object",
+        "properties" : {
+          "fleetId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "fleetName" : {
+            "type" : "string"
+          },
+          "count" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "byMonth" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Bucket"
+            }
+          }
+        }
+      },
+      "ResultViolationSummary" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/ViolationSummary"
+          }
+        }
+      },
+      "ViolationRow" : {
+        "type" : "object",
+        "properties" : {
+          "alertId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "driverId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "driverName" : {
+            "type" : "string"
+          },
+          "fleetId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "vehicleId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "capturedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "behaviorCode" : {
+            "type" : "string"
+          },
+          "recordType" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ViolationSummary" : {
+        "type" : "object",
+        "properties" : {
+          "startDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "endDate" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "queryTime" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "coverage" : {
+            "$ref" : "#/components/schemas/ArchiveCoverage"
+          },
+          "filesRead" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "total" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "byMonth" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Bucket"
+            }
+          },
+          "byBehavior" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Bucket"
+            }
+          },
+          "topDrivers" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DriverCount"
+            }
+          },
+          "page" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "pageSize" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "records" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ViolationRow"
+            }
+          },
+          "byFleet" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/FleetViolationCount"
+            }
+          }
+        }
+      },
+      "CatalogFleetOption" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/FleetOption"
+            }
+          },
+          "hasMore" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "FleetOption" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "fleetNo" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ResultCatalogFleetOption" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/CatalogFleetOption"
+          }
+        }
+      },
+      "CatalogDriverOption" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DriverOption"
+            }
+          },
+          "hasMore" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "DriverOption" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "fleetId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "employeeNo" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ResultCatalogDriverOption" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/CatalogDriverOption"
           }
         }
       },

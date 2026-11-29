@@ -55,9 +55,14 @@ class OpenApiExportTest {
         var spec = (ObjectNode) json.readTree(raw);
         enhance(spec);
         assertThat(spec.path("paths").size()).isGreaterThan(50);
-        assertThat(spec.at("/components/schemas/ShiftRequest/properties/expectedVersion").isObject()).isTrue();
         assertThat(spec.at("/components/schemas/Task/properties/destinationAddress").isObject()).isTrue();
         var operations = spec.path("paths");
+        assertThat(operations.has("/api/operations/workforce/available-drivers")).isTrue();
+        for (String retired : Set.of("/api/operations/workforce/shifts", "/api/operations/workforce/attendance/in",
+                "/api/operations/workforce/attendance/out", "/api/operations/workforce/attendance/summary",
+                "/api/agent/v1/shifts/preview", "/api/agent/v1/shifts/cross-fleet-preview")) {
+            assertThat(operations.has(retired)).as(retired).isFalse();
+        }
         String orderPath = "/api/operations/transport-orders/{id}";
         var assignment = operations.path(orderPath + "/assign").path("post");
         assertThat(assignment.path("parameters").toString()).contains("Idempotency-Key");
@@ -80,14 +85,6 @@ class OpenApiExportTest {
         assertThat(spec.at("/components/schemas/AssignmentHistory/properties/id").isObject()).isTrue();
         assertThat(spec.at("/components/schemas/AssignmentHistory/properties/safetyRating/$ref").asText())
                 .isEqualTo("#/components/schemas/SafetyRatingView");
-        var shifts = spec.path("paths").path("/api/operations/workforce/shifts").path("put");
-        var shiftExamples = shifts.at("/requestBody/content/application~1json/examples");
-        assertThat(shiftExamples.at("/create/value/expectedVersion").asLong(-1)).isZero();
-        assertThat(shiftExamples.at("/update/value/expectedVersion").asLong(-1)).isEqualTo(1);
-        assertThat(shifts.at("/responses/409/content/application~1json/examples/SHIFT_OVERLAPS_REST/value/data/reason")
-                .asText()).isEqualTo("SHIFT_OVERLAPS_REST");
-        assertThat(shifts.at("/responses/409/content/application~1json/examples/REST_OVERLAPS_SHIFT/value/data/reason")
-                .asText()).isEqualTo("REST_OVERLAPS_SHIFT");
         assertThat(spec.path("paths").path("/api/drivers").path("post")
                 .at("/responses/409/content/application~1json/examples/EMPLOYEE_NO_CONFLICT/value/data/field")
                 .asText()).isEqualTo("employeeNo");
@@ -156,7 +153,6 @@ class OpenApiExportTest {
             }
             errorResponse(responses, "default", "业务或请求错误，使用 code、message、data 响应");
         }));
-        shiftContract((ObjectNode) paths.path("/api/operations/workforce/shifts").path("put"));
         transportOrderContract(paths);
         var employeeNoConflict = conflict("工号与已有登录名或工号重复",
                 Map.of("EMPLOYEE_NO_CONFLICT", "工号已被用作现有账号的登录名或工号"), "employeeNo");
@@ -176,12 +172,10 @@ class OpenApiExportTest {
                 "平台管理员手动触发长期评级。202 表示受理，状态达到 PUBLISHED 后刷新司机档案。");
         responses(paths, "/api/operations/fleet/fuel/{id}", "put", "409", "加油记录版本已变更或已作废");
         responses(paths, "/api/vehicles/{id}/track", "get", "422", "轨迹点过多，请缩小范围");
-        detail(paths, "/api/operations/workforce/shifts", "put",
-                "首次创建 expectedVersion=0；更新传当前 version。同一司机按北京时间检查跨夜工作与休息。");
         detail(paths, "/api/drivers/{id}", "put",
                 "资料更新忽略请求中的 vehicleId；绑车或解绑使用 PATCH /vehicle。");
         detail(paths, "/api/drivers/{id}/vehicle", "patch",
-                "省略 vehicleId 表示解绑，分配车辆要求司机在岗。正在执行任务时返回业务 code=409。");
+                "省略 vehicleId 表示解绑，分配车辆要求司机账号启用且处于空闲状态。正在执行任务时返回业务 code=409。");
         detail(paths, "/api/vehicles/{id}/track", "get",
                 "翻页传上一页 snapshotId，并沿用同一车辆及时间范围。UNKNOWN 为来源待核，MIXED 表示包含不同来源。");
         detail(paths, "/api/operations/certificates", "put",
@@ -252,36 +246,6 @@ class OpenApiExportTest {
                 .set("409", orderStateConflict.deepCopy());
         detail(paths, root + "/{id}/assign", "post",
                 "高要求订单以确认时的最新已发布评级为准。成功后订单详情保留派发评级。重试使用原 Idempotency-Key 和原请求。");
-    }
-
-    private static void shiftContract(ObjectNode operation) {
-        var media = (ObjectNode) operation.path("requestBody").path("content").path("application/json");
-        var examples = media.putObject("examples");
-        shiftExample(examples, "create", "首次排班", 0, "2030-12-01T20:00:00", "2030-12-02T04:00:00");
-        shiftExample(examples, "update", "编辑当前版本为 1 的班次", 1,
-                "2030-12-01T20:00:00", "2030-12-02T00:00:00");
-        var shiftConflict = conflict("排班与当前版本、日期或业务安排冲突，或班次已有打卡记录",
-                Map.of(
-                        "SHIFT_PAST_DATE", "历史排班不可修改或补录",
-                        "SHIFT_VERSION_CONFLICT", "排班已被修改，请刷新",
-                        "SHIFT_OVERLAPS_REST", "工作班次与休息日重叠",
-                        "REST_OVERLAPS_SHIFT", "休息日与跨夜工作班次重叠",
-                        "SHIFT_OVERLAPS_SHIFT", "班次与相邻日期的排班重叠",
-                        "REST_OVERLAPS_TASK", "休息日与未完成的运输任务重叠",
-                        "SHIFT_OVERLAPS_LEAVE", "工作班次与已批准请假重叠"), null);
-        var conflictMedia = shiftConflict.withObjectProperty("content").withObjectProperty("application/json");
-        ((ObjectNode) conflictMedia.at("/schema/properties/data")).put("nullable", true);
-        conflictMedia.withObjectProperty("examples").putObject("attendanceExists")
-                .put("summary", "班次已有打卡记录").putObject("value").put("code", 409)
-                .put("message", "已有打卡记录的班次不能修改").putNull("data");
-        operation.withObjectProperty("responses").set("409", shiftConflict);
-    }
-
-    private static void shiftExample(ObjectNode examples, String name, String summary, long version,
-                                     String startsAt, String endsAt) {
-        examples.putObject(name).put("summary", summary).putObject("value")
-                .put("driverId", 1).put("date", startsAt.substring(0, 10)).put("type", "LATE")
-                .put("startsAt", startsAt).put("endsAt", endsAt).put("expectedVersion", version);
     }
 
     private static ObjectNode conflict(String description, Map<String, String> reasons, String field) {

@@ -47,7 +47,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @EnabledIfEnvironmentVariable(named = "DRIVER_FLEET_VIDEO_LIVE_TEST", matches = "true")
 @SpringBootTest(classes = DriverDistractionFleetSystemSpringbootApplication.class, properties = {
         "alert.archive.enabled=false", "telemetry.offline-monitor.enabled=false", "video.evidence.enabled=true",
-        "alert.sms-consecutive-frames=1", "sms.mode=simulated"})
+        "alert.sms-consecutive-frames=1", "sms.mode=disabled"})
 @AutoConfigureMockMvc
 class VideoEvidenceLiveTest {
     private static final String DIRECTORY = "/fleet-safety/evidence/_acceptance/" + UUID.randomUUID();

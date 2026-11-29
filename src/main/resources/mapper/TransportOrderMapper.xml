@@ -91,14 +91,6 @@
           SELECT u.id AS driver_id,u.name AS driver_name,v.id AS vehicle_id,v.plate_no,
             CASE
                 WHEN f.enabled=0 OR u.enabled=0 OR v.id IS NULL OR #{filter.endsAt}&lt;=#{at}
-                  OR NOT EXISTS (
-                      SELECT 1 FROM driver_shift s JOIN driver_attendance a ON a.shift_id=s.id
-                      WHERE s.driver_id=u.id AND s.starts_at&lt;=#{at} AND s.ends_at&gt;#{at}
-                        AND a.clock_out_at IS NULL)
-                  OR EXISTS (
-                      SELECT 1 FROM driver_shift r WHERE r.driver_id=u.id AND r.shift_type='REST'
-                        AND (r.shift_date=DATE(#{at}) OR (r.shift_date&gt;=DATE(#{filter.startsAt})
-                             AND CAST(r.shift_date AS DATETIME)&lt;#{filter.endsAt})))
                   OR EXISTS (
                       SELECT 1 FROM driver_leave l WHERE l.driver_id=u.id AND l.status='APPROVED'
                         AND ((l.starts_at&lt;=#{at} AND l.ends_at&gt;#{at}) OR

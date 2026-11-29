@@ -20,6 +20,7 @@
 | --- | --- |
 | fleetId / vehicleId / driverId / cameraId | 可选正整数，可组合 |
 | behaviorCode | 小写 c0—c9；OOD 或非法预测的有效类别可为空 |
+| distractedOnly | 为 true 时仅返回 c1—c9，筛选在计数和分页前生效 |
 | ood | true / false，是否拒识 |
 | participated | true / false，是否实际参与判定 |
 | startTime / endTime | 不带时区的北京时间 ISO 日期时间，如 2026-11-16T10:00:00 |

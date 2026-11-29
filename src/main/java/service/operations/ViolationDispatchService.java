@@ -28,7 +28,7 @@ import static service.operations.OperationsAccess.*;
 @RequiredArgsConstructor
 public class ViolationDispatchService {
     private static final List<PersonnelAction> ACTIONS = List.of(
-            PersonnelAction.TRAINING, PersonnelAction.CHANGE_SHIFT, PersonnelAction.STOP_SHIFT);
+            PersonnelAction.TRAINING);
 
     private final ViolationDispatchMapper orders;
     private final AlertReviewMapper alerts;
@@ -198,6 +198,8 @@ public class ViolationDispatchService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Recommendation decidePersonnel(long id, PersonnelDecision input) {
         long actor = admin().userId();
+        check(ACTIONS.contains(input.action()) || input.action() == PersonnelAction.DISMISSED,
+                400, "该人员处理方式已停用");
         var order = lockActiveOrder(id, Status.CLOSED);
         check(order.recommendationAction() == null, 409, "人员建议已处理");
         var at = now();

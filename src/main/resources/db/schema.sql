@@ -355,43 +355,6 @@ CREATE TABLE IF NOT EXISTS report_job (
     UNIQUE KEY uk_report_owner_request (owner_id, request_key)
 ) COMMENT '异步报表与导出历史';
 
-CREATE TABLE IF NOT EXISTS driver_shift (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    driver_id BIGINT NOT NULL,
-    fleet_id BIGINT NOT NULL,
-    shift_date DATE NOT NULL,
-    shift_type VARCHAR(8) NOT NULL,
-    starts_at DATETIME(3) NULL,
-    ends_at DATETIME(3) NULL,
-    version BIGINT NOT NULL DEFAULT 1,
-    UNIQUE KEY uk_driver_shift_date (driver_id, shift_date)
-) COMMENT '司机排班';
-
-CREATE TABLE IF NOT EXISTS driver_shift_revision (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    shift_id BIGINT NOT NULL,
-    version BIGINT NOT NULL,
-    operator_id BIGINT NOT NULL,
-    changed_at DATETIME(3) NOT NULL,
-    before_type VARCHAR(8) NULL,
-    before_starts_at DATETIME(3) NULL,
-    before_ends_at DATETIME(3) NULL,
-    after_type VARCHAR(8) NOT NULL,
-    after_starts_at DATETIME(3) NULL,
-    after_ends_at DATETIME(3) NULL,
-    UNIQUE KEY uk_shift_revision (shift_id,version)
-) COMMENT '管理员排班变更历史';
-
-CREATE TABLE IF NOT EXISTS driver_attendance (
-    shift_id BIGINT PRIMARY KEY,
-    clock_in_at DATETIME(3) NOT NULL,
-    clock_in_lat DOUBLE NOT NULL,
-    clock_in_lon DOUBLE NOT NULL,
-    clock_out_at DATETIME(3) NULL,
-    clock_out_lat DOUBLE NULL,
-    clock_out_lon DOUBLE NULL
-) COMMENT '排班签到签退';
-
 CREATE TABLE IF NOT EXISTS driver_leave (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     driver_id BIGINT NOT NULL,

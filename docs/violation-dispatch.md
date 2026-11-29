@@ -33,7 +33,7 @@
 
 司机评分依照原告警状态计算。工单关闭保存处理结论，告警确认或撤销仍从原来的告警复核和申诉入口完成。告警撤销后，原采集月份的评分依现有规则回补。
 
-已关闭的高危工单在原告警仍为已确认，且司机最近 30 天内累计至少 3 条已确认高危违规时给出人员建议。窗口和阈值可通过 `operations.dispatch.high-risk-window-days`、`operations.dispatch.high-risk-threshold` 配置。管理员可选择 `TRAINING`、`CHANGE_SHIFT`、`STOP_SHIFT` 或 `DISMISSED` 并填写理由。审核后的排班或任务调整通过现有车队运营接口办理。原告警撤销后，已经记录的处理决定仍可追溯。
+已关闭的高危工单在原告警仍为已确认，且司机最近 30 天内累计至少 3 条已确认高危违规时给出人员建议。窗口和阈值可通过 `operations.dispatch.high-risk-window-days`、`operations.dispatch.high-risk-threshold` 配置。管理员可选择 `TRAINING` 或 `DISMISSED` 并填写理由。任务调整通过车队运营接口办理。原告警撤销后，已经记录的处理决定仍可追溯。
 
 ## 联调顺序
 

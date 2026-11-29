@@ -27,7 +27,6 @@ import service.operations.DifyDraftService;
 import service.operations.DifyViolationService;
 import service.operations.TransportOrderConflict;
 import service.operations.TransportOrderService;
-import service.operations.WorkforceConflict;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -71,16 +70,6 @@ public class DifyAgentController {
         return Result.success(drafts.orderCandidates(draftId, driverId, page, pageSize));
     }
 
-    @PostMapping("/shifts/preview")
-    public Result<Preview<SchedulePlan>> shifts(@Valid @RequestBody ScheduleRequest request) {
-        return Result.success(drafts.previewShifts(request));
-    }
-
-    @PostMapping("/shifts/cross-fleet-preview")
-    public Result<Preview<CrossFleetSchedulePlan>> crossFleetShifts(@Valid @RequestBody CrossFleetScheduleRequest request) {
-        return Result.success(drafts.previewCrossFleetShifts(request));
-    }
-
     @GetMapping("/orders/{id}/candidates")
     public Result<PageResult<TransportOrderCandidate>> orderCandidates(@PathVariable @Positive long id,
             @RequestParam(defaultValue = "1") @Min(1) int page,
@@ -105,12 +94,6 @@ public class DifyAgentController {
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
         return Result.success(violations.summary(startDate, endDate, fleetId, fleetIds, driverId, driverIds, top, page, pageSize));
-    }
-
-    @ExceptionHandler(WorkforceConflict.class)
-    ResponseEntity<Result<Map<String, String>>> conflict(WorkforceConflict exception) {
-        return ResponseEntity.status(409).body(new Result<>(409, exception.getMessage(),
-                Map.of("reason", exception.getReason().name())));
     }
 
     @ExceptionHandler(TransportOrderConflict.class)

@@ -21,7 +21,7 @@
 
 ## 短信配置与验收
 
-默认模式为 `simulated`。阿里云国内短信模式用部署环境注入以下变量。
+默认模式为 `disabled`。接收人有效但通道未启用时，告警标记为 `SKIPPED_CHANNEL_DISABLED`。阿里云国内短信模式用部署环境注入以下变量。
 
 | 变量 | 用途 |
 |---|---|
@@ -31,9 +31,9 @@
 | `FLEET_SMS_OUT_ID_PREFIX` | 当前部署独用的业务编号前缀，1–32 位英文、数字、下划线或连字符 |
 | `FLEET_SMS_BEHAVIOR_PARAMETER`、`FLEET_SMS_ALERT_ID_PARAMETER` | 可选，填写审核模板中对应的变量名，分别填充分心说明和告警 ID；纯文本模板可省略 |
 
-- 真实任务与新告警在一个事务里创建。进程按告警 ID 领取一次，按预先保存的 `OutId` 对账。启用前的模拟短信及历史告警留在原来的发送流程里。领取前已撤销的告警标记为 `SKIPPED_REVOKED`。
+- 真实任务与新告警在一个事务里创建。进程按告警 ID 领取一次，按预先保存的 `OutId` 对账。已有状态 `SIMULATED` 的历史记录表示当时未实际发送。领取前已撤销的告警标记为 `SKIPPED_REVOKED`。
 - `SENT` 表示阿里云已受理，`DELIVERED` 表示回执确认送达，`DELIVERY_FAILED` 表示回执报告投递失败。`FAILED` 表示提交明确被拒，`SEND_UNKNOWN` 表示可能已受理，需要查单。超时或重启后只查单，查不到时继续观察，最多对账两天。两天后仍未确认时停止自动查询，可用阿里云控制台核对。回执终结或停止查询后，任务自动清空手机号，仅保留流水号、状态码和时间。
-- 验收使用单独的测试库、绑定车辆的授权测试手机号和已审核模板。以司机身份上报大于 5 km/h 的车速，用测试视频触发连续 5 帧 C1/C3，在告警详情确认短信状态并核对手机收件。先在模拟环境验证规则，再启用真实通道。
+- 验收使用单独的测试库、绑定车辆的授权测试手机号和已审核模板。以司机身份上报大于静默阈值的车速，用测试视频触发连续 C1/C3，在告警详情确认短信状态并核对手机收件。
 - [阿里云发送接口](https://help.aliyun.com/zh/sms/developer-reference/api-dysmsapi-2017-05-25-sendsms)、[阿里云回执查询](https://help.aliyun.com/zh/sms/developer-reference/api-dysmsapi-2017-05-25-querysenddetails)。
 
 操作日志查询新增精确筛选 `requestId` 和对象类型 `targetType`，可与 `targetId` 同用。登录失败时 `actorId` 为空，`targetId` 只表示找到的尝试账号。失败原因保存在 `detailCode`；找不到账号时两个 ID 均为空。

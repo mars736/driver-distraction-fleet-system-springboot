@@ -12,8 +12,6 @@ import java.util.Set;
 public interface DifyAgentMapper {
     List<FleetOption> fleets(@Param("offset") int offset, @Param("limit") int limit);
     List<DriverOption> drivers(@Param("fleetId") Long fleetId, @Param("offset") int offset, @Param("limit") int limit);
-    List<DriverOption> driversInFleets(@Param("fleetIds") Set<Long> fleetIds, @Param("driverIds") Set<Long> driverIds,
-                                       @Param("offset") int offset, @Param("limit") int limit);
     List<FleetOption> fleetNames(@Param("ids") Set<Long> ids);
     List<DriverLabel> driverLabels(@Param("ids") Set<Long> ids);
     int saveDraft(DraftRow draft);
