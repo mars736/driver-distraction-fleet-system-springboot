@@ -4,7 +4,7 @@ spring:
   datasource: #todo：后面再去配置，新建一个数据库，名字叫 driver_fleet
     url: jdbc:mysql://localhost:3306/driver_fleet?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
     username: root
-    password: 123456
+    password: 23dfa3e9479b2e08
     driver-class-name: com.mysql.cj.jdbc.Driver
 
 mybatis:
@@ -25,12 +25,16 @@ transport-orders:
   high-minimum-rating: ${TRANSPORT_ORDER_HIGH_MINIMUM_RATING:A}
 
 dify-agent:
-  enabled: ${DIFY_AGENT_ENABLED:false}
-  api-key: ${DIFY_AGENT_API_KEY:}
-  actor-id: ${DIFY_AGENT_ACTOR_ID:0}
+  enabled: true
+  api-key: app-abc123xyz789mno456pqr012stu345vwx678yza901
+  actor-id: 1
 
 video:
   ffmpeg-path: ffmpeg
+  approved-sources:
+    car01: http://43.139.13.13:8080/live/car01.flv
+    car02: http://43.139.13.13:8080/live/car02.flv
+    car03: http://43.139.13.13:8080/live/car03.flv
   evidence:
     enabled: ${VIDEO_EVIDENCE_ENABLED:false}
 
