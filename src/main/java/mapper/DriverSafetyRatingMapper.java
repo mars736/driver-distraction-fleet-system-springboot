@@ -10,6 +10,13 @@ import java.util.List;
 
 @Mapper
 public interface DriverSafetyRatingMapper {
+    Long nextRefresh(@Param("cutoff") LocalDateTime cutoff, @Param("fleetLayout") boolean fleetLayout);
+    boolean hasPendingFleetArchive(@Param("cutoff") LocalDateTime cutoff);
+    Roster refreshDriver(@Param("driver") long driver, @Param("cutoff") LocalDateTime cutoff);
+    List<Violation> refreshViolations(@Param("driver") long driver, @Param("cutoff") LocalDateTime cutoff,
+                                      @Param("registeredAt") LocalDateTime registeredAt);
+    void completeRefresh(@Param("driver") long driver, @Param("batchId") String batchId);
+
     Integer lockControl();
     Integer lockPublicationForShare();
     Batch active();

@@ -22,8 +22,9 @@ public class AlertArchiveQueue {
     @Transactional(propagation = Propagation.MANDATORY)
     public void record(long alertId, ArchiveEvent.Source source) {
         // 归档版本沿用告警行锁。只有有效告警类型进入归档。
-        if (mapper.advanceRevision(alertId) == 1
-                && mapper.insertEvent(alertId, source, LocalDateTime.now(ZONE)) != 1) {
+        if (mapper.advanceRevision(alertId) != 1) { return; }
+        if (source == ArchiveEvent.Source.CREATED) { mapper.snapshotOwner(alertId); }
+        if (mapper.insertEvent(alertId, source, LocalDateTime.now(ZONE)) != 1) {
             throw new IllegalStateException("保存告警归档事件失败");
         }
     }
@@ -53,6 +54,16 @@ public class AlertArchiveQueue {
             }
         }
 
+        return lease(batch, at);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Lease claimFleetReplay(LocalDateTime at) {
+        var batch = mapper.lockDueFleetReplay(at);
+        return batch == null ? null : lease(batch, at);
+    }
+
+    private Lease lease(Batch batch, LocalDateTime at) {
         String token = UUID.randomUUID().toString();
         mapper.leaseBatch(batch.id(), token, at.plusMinutes(2));
         return new Lease(batch, token);
@@ -60,8 +71,24 @@ public class AlertArchiveQueue {
 
     public List<ArchiveEvent> events(Lease lease) { return mapper.events(lease.batch().id()); }
 
+    @Transactional
     public boolean complete(Lease lease, LocalDateTime at) {
-        return mapper.complete(lease.batch().id(), lease.token(), at) == 1;
+        return complete(lease, at, false);
+    }
+
+    @Transactional
+    public boolean complete(Lease lease, LocalDateTime at, boolean fleetLayout) {
+        String batch = lease.batch().id();
+        int updated = fleetLayout ? mapper.completeFleet(batch, lease.token(), at)
+                : mapper.complete(batch, lease.token(), at);
+        if (updated != 1) { return false; }
+        if (fleetLayout) { mapper.enqueueMedia(batch, at); }
+        mapper.requestRatings(batch, at);
+        return true;
+    }
+
+    public boolean extend(Lease lease, LocalDateTime at) {
+        return mapper.extendLease(lease.batch().id(), lease.token(), at.plusMinutes(2)) == 1;
     }
 
     public void retry(Lease lease, LocalDateTime at, String error) {

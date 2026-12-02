@@ -6,6 +6,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import mapper.AlertBundleMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -23,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 public class AlertArchiveWorker {
     private final AlertArchiveProperties properties;
     private final AlertArchiveQueue queue;
+    private final AlertBundleMapper bundles;
     private final WebHdfsArchiveClient client;
     private final ObjectMapper json;
     private ScheduledExecutorService executor;
@@ -31,6 +33,10 @@ public class AlertArchiveWorker {
     void start() {
         long interval = properties.getInterval().toMillis();
         int batchSize = properties.getBatchSize();
+        String root = properties.getFleetDirectory();
+        if (root != null && (!root.matches("(?:/[A-Za-z0-9_-]+)+") || root.equals(properties.getDirectory()))) {
+            throw new IllegalArgumentException("车队归档目录无效或与批处理目录重复");
+        }
         if (interval < 1000 || batchSize < 1 || batchSize > 1000) {
             throw new IllegalArgumentException("归档间隔至少一秒，批次大小应为 1 至 1000");
         }
@@ -59,6 +65,8 @@ public class AlertArchiveWorker {
         int size = properties.getBatchSize();
         queue.backfill(at, size);
         var lease = queue.claim(at, size);
+        String root = properties.getFleetDirectory();
+        if (lease == null && root != null) { lease = queue.claimFleetReplay(at); }
         if (lease == null) { return; }
 
         try {
@@ -66,9 +74,25 @@ public class AlertArchiveWorker {
             if (events.isEmpty()) { throw new IllegalStateException("归档批次没有事件"); }
             var writer = json.writerFor(ArchiveEvent.class).without(SerializationFeature.INDENT_OUTPUT);
             var lines = new StringBuilder();
-            for (ArchiveEvent event : events) { lines.append(writer.writeValueAsString(event)).append('\n'); }
+            LocalDateTime renewAt = at.plusSeconds(30);
+            for (ArchiveEvent event : events) {
+                String line = writer.writeValueAsString(event);
+                lines.append(line).append('\n');
+                if (root != null) {
+                    var owner = bundles.location(event.alertId());
+                    var path = new AlertBundlePath(root, event.fleetId(), event.driverId(),
+                            owner == null ? null : owner.fleetNo(), owner == null ? null : owner.username(),
+                            event.capturedAt().toLocalDate(), event.alertId());
+                    LocalDateTime now = LocalDateTime.now(AlertArchiveQueue.ZONE);
+                    if (!now.isBefore(renewAt)) {
+                        if (!queue.extend(lease, now)) { return; }
+                        renewAt = now.plusSeconds(30);
+                    }
+                    client.publishAlertBundle(path, event, lease.token(), line.getBytes(StandardCharsets.UTF_8));
+                }
+            }
             client.publish(lease, lines.toString().getBytes(StandardCharsets.UTF_8));
-            if (queue.complete(lease, LocalDateTime.now(AlertArchiveQueue.ZONE))) {
+            if (queue.complete(lease, LocalDateTime.now(AlertArchiveQueue.ZONE), root != null)) {
                 log.info("告警归档成功，batchId={}，events={}", lease.batch().id(), events.size());
             }
         } catch (InterruptedException exception) {

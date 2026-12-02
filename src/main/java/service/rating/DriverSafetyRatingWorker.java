@@ -45,6 +45,7 @@ public class DriverSafetyRatingWorker {
             return thread;
         });
         executor.scheduleWithFixedDelay(this::tick, 10, 15, TimeUnit.SECONDS);
+        executor.scheduleWithFixedDelay(this::refresh, 3, 3, TimeUnit.SECONDS);
     }
 
     @PreDestroy
@@ -59,6 +60,17 @@ public class DriverSafetyRatingWorker {
             Thread.currentThread().interrupt();
         } catch (IOException | RuntimeException ex) {
             log.warn("长期安全评级任务等待下一轮，异常类型={}", ex.getClass().getSimpleName());
+        }
+    }
+
+    private void refresh() {
+        try {
+            int remaining = 20;
+            while (remaining-- > 0 && store.refreshOne(DriverSafetyRatingStore.now())) {
+                // 每名司机在独立事务中发布，限制每轮处理数量。
+            }
+        } catch (RuntimeException ex) {
+            log.warn("单司机评级等待重试，异常类型={}", ex.getClass().getSimpleName());
         }
     }
 

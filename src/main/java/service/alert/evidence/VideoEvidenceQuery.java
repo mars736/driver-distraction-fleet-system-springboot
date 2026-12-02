@@ -6,6 +6,7 @@ import mapper.AlertVideoEvidenceMapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import service.alert.AppealTargetType;
+import service.alert.archive.AlertBundleAccess;
 import service.alert.archive.WebHdfsArchiveClient;
 import video.evidence.VideoEvidenceProperties;
 
@@ -22,6 +23,7 @@ public class VideoEvidenceQuery {
     private final VideoEvidenceProperties properties;
     private final AlertVideoEvidenceMapper mapper;
     private final ObjectProvider<WebHdfsArchiveClient> hdfs;
+    private final AlertBundleAccess bundles;
 
     public VideoEvidenceView view(AppealRecord appeal) {
         if (appeal.getTargetType() != AppealTargetType.ALERT) { return null; }
@@ -39,7 +41,14 @@ public class VideoEvidenceQuery {
     }
 
     public byte[] read(AlertVideoEvidence item) throws IOException, InterruptedException {
-        return hdfs.getObject().readEvidence(properties.getDirectory(), item.alertId(),
+        var client = hdfs.getObject();
+        var path = bundles.location(item.alertId());
+        if (path != null) {
+            byte[] bytes = client.readBundleVideo(path, item.byteSize());
+            if (bytes == null) { bytes = client.readNumericBundleVideo(path, item.byteSize()); }
+            if (bytes != null) { return bytes; }
+        }
+        return client.readEvidence(properties.getDirectory(), item.alertId(),
                 VideoEvidenceWorker.captureDate(item.capturedAtMs()), item.byteSize());
     }
 

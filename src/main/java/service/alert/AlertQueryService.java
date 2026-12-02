@@ -9,15 +9,19 @@ import dto.alert.AlertFilterRequest;
 import dto.alert.AlertQueryRequest;
 import mapper.AlertQueryMapper;
 import mapper.AlertTimelineMapper;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import service.alert.archive.AlertBundleAccess;
+import service.alert.archive.WebHdfsArchiveClient;
 import vo.alert.AlertView;
 import vo.alert.AlertTimelineItem;
 import vo.alert.AlertFrameAvailability;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -32,14 +36,19 @@ public class AlertQueryService {
     private final AlertQueryMapper mapper;
     private final AlertTimelineMapper timelineMapper;
     private final AlertTimelineCapture timelineCapture;
-    private final Path uploadRoot;
+    private final KeyFrameStore frames;
+    private final AlertBundleAccess bundles;
+    private final ObjectProvider<WebHdfsArchiveClient> hdfs;
 
     public AlertQueryService(AlertQueryMapper mapper, AlertTimelineMapper timelineMapper,
-            AlertTimelineCapture timelineCapture, @Value("${file.upload-dir:./upload}") String uploadDir) {
+            AlertTimelineCapture timelineCapture, KeyFrameStore frames, AlertBundleAccess bundles,
+            ObjectProvider<WebHdfsArchiveClient> hdfs) {
         this.mapper = mapper;
         this.timelineMapper = timelineMapper;
         this.timelineCapture = timelineCapture;
-        uploadRoot = Path.of(uploadDir).toAbsolutePath().normalize();
+        this.frames = frames;
+        this.bundles = bundles;
+        this.hdfs = hdfs;
     }
 
     @Transactional(readOnly = true)
@@ -83,23 +92,24 @@ public class AlertQueryService {
         return row;
     }
 
-    public Path keyFrame(long id) {
-        return resolveKeyFrame(detail(id).getKeyFramePath());
+    public Resource keyFrame(long id) {
+        return frameResource(id, 0, detail(id).getKeyFramePath());
     }
 
     @Transactional(readOnly = true)
     public List<AlertTimelineItem> timeline(long id) {
         AlertView alert = detail(id);
+        int archived = bundles.archivedFrames(id);
         var items = new ArrayList<AlertTimelineItem>();
         for (var frame : timelineMapper.list(id)) {
-            if (isAvailable(frame.keyFramePath())) {
+            if (isAvailable(frame.keyFramePath()) || AlertBundleAccess.hasFrame(archived, frame.frameOffset())) {
                 items.add(new AlertTimelineItem(frame.frameOffset(), frame.capturedAt(),
                         "/api/alerts/" + id + "/key-frames/" + frame.frameOffset()));
             }
         }
         // 旧告警如果已有触发帧，也能直接出现在时间线上。
-        if (isAvailable(alert.getKeyFramePath())) {
-            items.add(new AlertTimelineItem(0, alert.getCapturedAt(), alert.getKeyFrameUrl()));
+        if (isAvailable(alert.getKeyFramePath()) || AlertBundleAccess.hasFrame(archived, 0)) {
+            items.add(new AlertTimelineItem(0, alert.getCapturedAt(), "/api/alerts/" + id + "/key-frame"));
         }
         items.sort(Comparator.comparingInt(AlertTimelineItem::offset));
         return items;
@@ -107,25 +117,27 @@ public class AlertQueryService {
 
     public List<AlertFrameAvailability> timelineAvailability(long id) {
         AlertView alert = detail(id);
+        int archived = bundles.archivedFrames(id);
         boolean awaitingNext = timelineCapture.isAwaitingNext(id, alert.getCameraId());
         var before = new AlertFrameAvailability(-1, AlertFrameAvailability.Status.NO_FRAME, null, null);
         var after = new AlertFrameAvailability(1, awaitingNext ? AlertFrameAvailability.Status.PENDING
                 : AlertFrameAvailability.Status.NO_FRAME, null, null);
         for (var frame : timelineMapper.list(id)) {
             if (frame.frameOffset() == -1) {
-                before = availability(id, -1, frame.capturedAt(), frame.keyFramePath());
+                before = availability(id, -1, frame.capturedAt(), frame.keyFramePath(), archived);
             } else if (frame.frameOffset() == 1) {
-                after = availability(id, 1, frame.capturedAt(), frame.keyFramePath());
+                after = availability(id, 1, frame.capturedAt(), frame.keyFramePath(), archived);
             }
         }
-        return List.of(before, availability(id, 0, alert.getCapturedAt(), alert.getKeyFramePath()), after);
+        return List.of(before, availability(id, 0, alert.getCapturedAt(), alert.getKeyFramePath(), archived), after);
     }
 
-    private AlertFrameAvailability availability(long id, int offset, LocalDateTime capturedAt, String path) {
-        if (path == null || path.isBlank()) {
+    private AlertFrameAvailability availability(long id, int offset, LocalDateTime capturedAt, String path, int archived) {
+        boolean archivedFrame = AlertBundleAccess.hasFrame(archived, offset);
+        if ((path == null || path.isBlank()) && !archivedFrame) {
             return new AlertFrameAvailability(offset, AlertFrameAvailability.Status.NO_FRAME, capturedAt, null);
         }
-        if (!isAvailable(path)) {
+        if (!archivedFrame && !isAvailable(path)) {
             return new AlertFrameAvailability(offset, AlertFrameAvailability.Status.UNREADABLE, capturedAt, null);
         }
         String url = "/api/alerts/" + id + (offset == 0 ? "/key-frame" : "/key-frames/" + offset);
@@ -133,41 +145,45 @@ public class AlertQueryService {
     }
 
     private boolean isAvailable(String relativePath) {
-        try { resolveKeyFrame(relativePath); return true; }
-        catch (BusinessException e) {
-            if (e.getCode() != 404) { throw e; }
-            return false;
-        }
+        return readableFrame(relativePath) != null;
     }
 
-    public Path timelineFrame(long id, int offset) {
+    public Resource timelineFrame(long id, int offset) {
         AlertView alert = detail(id);
-        if (offset == 0) { return resolveKeyFrame(alert.getKeyFramePath()); }
+        if (offset == 0) { return frameResource(id, offset, alert.getKeyFramePath()); }
         if (offset != -1 && offset != 1) { throw new BusinessException(400, "关键帧位置只支持 -1、0、1"); }
         for (var frame : timelineMapper.list(id)) {
-            if (frame.frameOffset() == offset) { return resolveKeyFrame(frame.keyFramePath()); }
+            if (frame.frameOffset() == offset) { return frameResource(id, offset, frame.keyFramePath()); }
         }
         throw new BusinessException(404, "关键帧不存在");
     }
 
-    private Path resolveKeyFrame(String relativePath) {
-        if (relativePath == null || relativePath.isBlank()) {
-            throw new BusinessException(404, "关键帧不存在");
-        }
-        try {
-            Path candidate = uploadRoot.resolve(relativePath).normalize();
-            if (!candidate.startsWith(uploadRoot.resolve("alerts"))) { throw new BusinessException(404, "关键帧不存在"); }
-            Path actual = candidate.toRealPath();
-            if (!actual.startsWith(uploadRoot.toRealPath().resolve("alerts")) || !Files.isRegularFile(actual)
-                    || !Files.isReadable(actual)) {
-                throw new BusinessException(404, "关键帧不存在");
+    private Resource frameResource(long id, int offset, String relativePath) {
+        Path local = readableFrame(relativePath);
+        if (local != null) { return new FileSystemResource(local); }
+        if (AlertBundleAccess.hasFrame(bundles.archivedFrames(id), offset)) {
+            var path = bundles.location(id);
+            if (path != null) {
+                try {
+                    var client = hdfs.getObject();
+                    byte[] bytes = client.readBundleFrame(path, offset);
+                    if (bytes == null) { bytes = client.readNumericBundleFrame(path, offset); }
+                    if (bytes != null) { return new ByteArrayResource(bytes); }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new BusinessException(503, "关键帧暂不可读取");
+                } catch (IOException e) {
+                    throw new BusinessException(503, "关键帧暂不可读取");
+                }
             }
-            return actual;
-        } catch (IOException | java.nio.file.InvalidPathException e) {
-            throw new BusinessException(404, "关键帧不存在");
         }
+        throw new BusinessException(404, "关键帧不存在");
     }
 
+    private Path readableFrame(String relativePath) {
+        try { return frames.findReadable(relativePath); }
+        catch (IOException | java.nio.file.InvalidPathException e) { return null; }
+    }
     private Long ownerDriverId() {
         LoginUser user = UserContext.get();
         if (CommonConstant.ROLE_PLATFORM_ADMIN.equals(user.role())) { return null; }

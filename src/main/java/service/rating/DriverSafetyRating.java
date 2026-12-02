@@ -35,6 +35,8 @@ public final class DriverSafetyRating {
                             String ruleVersion) { }
     public record Roster(long driverId, LocalDateTime registeredAt, boolean hasDrivingHistory) { }
     public record ArchiveFile(String id, LocalDate partitionDate) { }
+    public record Violation(LocalDateTime capturedAt, String recordType) { }
+
     public record Result(long driverId, long eventCount, BigDecimal score, Level level, boolean hasDrivingHistory) { }
     public record SafetyRatingView(String batchId, BigDecimal score, Level level, LocalDateTime dataAsOf,
                        LocalDateTime publishedAt, boolean hasDrivingHistory) { }

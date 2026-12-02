@@ -112,6 +112,8 @@ CREATE TABLE IF NOT EXISTS alert_record (
     sms_status VARCHAR(40) NOT NULL COMMENT 'NOT_REQUIRED、处理中、模拟结果、真实发送及回执状态',
     status VARCHAR(16) NOT NULL DEFAULT 'OPEN' COMMENT 'OPEN / CONFIRMED / REVOKED',
     archive_revision BIGINT NOT NULL DEFAULT 0,
+    archive_fleet_no VARCHAR(32) NULL COMMENT '告警归档时的车队编号',
+    archive_username VARCHAR(64) NULL COMMENT '告警归档时的司机工号',
     key_frame_path VARCHAR(255) NULL,
     create_time DATETIME DEFAULT CURRENT_TIMESTAMP,
     update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -131,7 +133,9 @@ CREATE TABLE IF NOT EXISTS alert_archive_batch (
     attempts INT NOT NULL DEFAULT 0,
     synced_at DATETIME(3) NULL,
     last_error VARCHAR(255) NULL,
-    KEY idx_alert_archive_due (synced_at, next_attempt_at, id)
+    fleet_synced_at DATETIME(3) NULL,
+    KEY idx_alert_archive_due (synced_at, next_attempt_at, id),
+    KEY idx_alert_archive_fleet_due (fleet_synced_at, next_attempt_at, id)
 ) COMMENT '待写入 HDFS 的不可变归档批次';
 
 CREATE TABLE IF NOT EXISTS alert_archive_outbox (
@@ -151,7 +155,8 @@ CREATE TABLE IF NOT EXISTS alert_archive_outbox (
     recorded_at DATETIME(3) NOT NULL,
     batch_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
     UNIQUE KEY uk_alert_archive_version (alert_id, revision),
-    KEY idx_alert_archive_events_batch (batch_id, id)
+    KEY idx_alert_archive_events_batch (batch_id, id),
+    KEY idx_alert_archive_driver_version (driver_id, alert_id, revision)
 ) COMMENT '用于 HDFS 归档的告警状态事件';
 
 CREATE TABLE IF NOT EXISTS alert_archive_backfill (
@@ -682,3 +687,23 @@ CREATE TABLE IF NOT EXISTS transport_order_dispatch_fleet (
     CONSTRAINT fk_dispatch_scope_order FOREIGN KEY (order_id) REFERENCES transport_order(id) ON DELETE CASCADE,
     CONSTRAINT fk_dispatch_scope_fleet FOREIGN KEY (fleet_id) REFERENCES fleet(id) ON DELETE RESTRICT
 ) COMMENT '运输订单明确授权的承运车队，无记录时沿用订单所属车队';
+
+CREATE TABLE IF NOT EXISTS alert_archive_bundle (
+    alert_id BIGINT PRIMARY KEY,
+    fleet_id BIGINT NULL,
+    driver_id BIGINT NULL,
+    captured_at DATETIME(3) NOT NULL,
+    next_attempt_at DATETIME(3) NOT NULL,
+    lease_token CHAR(36) NULL,
+    lease_until DATETIME(3) NULL,
+    evidence_synced_at DATETIME(3) NULL,
+    frame_mask TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    KEY idx_alert_bundle_due (evidence_synced_at, next_attempt_at, alert_id)
+);
+
+CREATE TABLE IF NOT EXISTS driver_safety_rating_refresh (
+    driver_id BIGINT PRIMARY KEY,
+    requested_at DATETIME(3) NULL,
+    current_batch_id CHAR(36) NULL,
+    KEY idx_driver_rating_refresh (requested_at, driver_id)
+);

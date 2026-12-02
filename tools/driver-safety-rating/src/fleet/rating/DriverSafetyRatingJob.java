@@ -34,6 +34,9 @@ import java.util.Map;
 import java.util.UUID;
 
 public final class DriverSafetyRatingJob extends Configured implements Tool {
+    static boolean countsTowardsRating(String status) {
+        return "OPEN".equals(status) || "CONFIRMED".equals(status);
+    }
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String CUTOFF = "fleet.rating.cutoff";
     private static final String ROSTER = "fleet.rating.roster";
@@ -161,7 +164,7 @@ public final class DriverSafetyRatingJob extends Configured implements Tool {
                 }
             }
             if (conflicting) { throw new IOException("Conflicting latest versions of an alert"); }
-            if (latest == null || !"CONFIRMED".equals(latest.path("status").asText())
+            if (latest == null || !countsTowardsRating(latest.path("status").asText())
                     || latest.path("driverId").isNull()) { return; }
             long driver = number(latest, "driverId");
             LocalDateTime captured = time(latest, "capturedAt");

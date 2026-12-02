@@ -14,6 +14,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import service.alert.archive.AlertArchiveProperties;
+import service.alert.archive.AlertArchiveQueue;
 import service.alert.archive.WebHdfsArchiveClient;
 
 import java.net.URI;
@@ -45,6 +46,7 @@ class DriverSafetyRatingIntegrationTest {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired DriverSafetyRatingStore store;
+    @Autowired AlertArchiveQueue archiveQueue;
     @Autowired DriverSafetyRatingMapper mapper;
     @Autowired DriverSafetyRatingProperties settings;
     @Autowired ObjectMapper json;
@@ -172,10 +174,68 @@ class DriverSafetyRatingIntegrationTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    void onlyDurableRatingChangesRecalculateTheDriverAndOlderWeeklyResultsStayBehind() {
+        reset();
+        var at = DriverSafetyRatingStore.now();
+        long driver = 901;
+        fixture(driver, at.minusYears(1));
+        jdbc.update("INSERT INTO alert_archive_backfill(id,through_id,last_id) VALUES(1,0,0)");
+
+        archiveVersion(at, driver, 1, "OPEN");
+        assertThat(store.refreshOne(at.plusSeconds(1))).isTrue();
+        var pending = mapper.currentRatings(java.util.List.of(driver)).getFirst();
+        assertThat(pending.score()).isEqualByComparingTo("92.0");
+
+        addVersion(at, driver, 2, "CONFIRMED");
+        assertThat(store.refreshOne(at.plusSeconds(2))).isFalse();
+        var confirmed = archiveQueue.claim(at.plusSeconds(2), 10);
+        assertThat(archiveQueue.complete(confirmed, at.plusSeconds(2), true)).isTrue();
+        assertThat(archiveQueue.complete(confirmed, at.plusSeconds(2), true)).isFalse();
+        assertThat(store.refreshOne(at.plusSeconds(3))).isTrue();
+        var current = mapper.currentRatings(java.util.List.of(driver)).getFirst();
+        assertThat(current.score()).isEqualByComparingTo("92.0");
+        assertThat(current.level()).isEqualTo(DriverSafetyRating.Level.A);
+        assertThat(jdbc.queryForObject("""
+                SELECT event_count FROM driver_safety_rating_result WHERE batch_id=? AND driver_id=?
+                """, Integer.class, current.batchId(), driver)).isEqualTo(1);
+        assertThat(store.refreshOne(at.plusSeconds(3))).isFalse();
+
+        var weekly = store.next(at.plusSeconds(1));
+        assertThat(weekly).isNotNull();
+        mapper.saveResults(weekly.id(), java.util.List.of(new DriverSafetyRating.Result(driver, 0,
+                new java.math.BigDecimal("100.0"), DriverSafetyRating.Level.S, false)));
+        mapper.published(weekly.id(), at.plusSeconds(4));
+        mapper.setPublished(weekly.id());
+        assertThat(mapper.currentRatings(java.util.List.of(driver)).getFirst().batchId()).isEqualTo(current.batchId());
+
+        archiveVersion(at.plusSeconds(5), driver, 3, "REVOKED");
+        assertThat(store.refreshOne(at.plusSeconds(6))).isTrue();
+        var revoked = mapper.currentRatings(java.util.List.of(driver)).getFirst();
+        assertThat(revoked.score()).isEqualByComparingTo("100.0");
+        assertThat(revoked.level()).isEqualTo(DriverSafetyRating.Level.S);
+    }
+
+    private void archiveVersion(LocalDateTime at, long driver, int revision, String status) {
+        addVersion(at, driver, revision, status);
+        var lease = archiveQueue.claim(at, 10);
+        assertThat(archiveQueue.complete(lease, at, true)).isTrue();
+    }
+
+    private void addVersion(LocalDateTime at, long driver, int revision, String status) {
+        jdbc.update("""
+                INSERT INTO alert_archive_outbox(alert_id,revision,recognition_id,driver_id,vehicle_id,
+                    captured_at,record_type,status,source,recorded_at)
+                VALUES(500,?,500,?,1,COALESCE((SELECT captured_at FROM
+                    (SELECT captured_at FROM alert_archive_outbox WHERE alert_id=500 ORDER BY revision LIMIT 1) original),?),'SMS_ALERT',?,'DIRECT_REVIEW',?)
+                """, revision, driver, at, status, at);
+    }
+
     private void reset() {
         jdbc.update("UPDATE driver_safety_rating_control SET active_batch_id=NULL,published_batch_id=NULL");
         for (String table : new String[]{"driver_safety_rating_roster", "driver_safety_rating_result", "driver_safety_rating_input",
-                "driver_safety_rating_batch", "alert_archive_outbox", "alert_archive_batch", "alert_archive_backfill"}) {
+                "driver_safety_rating_refresh", "driver_safety_rating_batch", "alert_archive_bundle",
+                "alert_archive_outbox", "alert_archive_batch", "alert_archive_backfill"}) {
             jdbc.update("DELETE FROM " + table);
         }
         jdbc.update("DELETE FROM sys_user WHERE username LIKE 'rating-fixture-%'");

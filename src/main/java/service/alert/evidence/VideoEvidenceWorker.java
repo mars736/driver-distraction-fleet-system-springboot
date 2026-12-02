@@ -7,6 +7,7 @@ import lombok.extern.slf4j.Slf4j;
 import mapper.AlertVideoEvidenceMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+import service.alert.archive.AlertBundleAccess;
 import service.alert.archive.WebHdfsArchiveClient;
 import video.VideoCaptureProperties;
 import video.evidence.VideoEvidenceBuffer;
@@ -43,6 +44,7 @@ public class VideoEvidenceWorker {
     private final VideoCaptureProperties video;
     private final VideoEvidenceProperties properties;
     private final WebHdfsArchiveClient hdfs;
+    private final AlertBundleAccess bundles;
     private ScheduledExecutorService executor;
     private long nextPrune;
 
@@ -115,8 +117,14 @@ public class VideoEvidenceWorker {
                 Files.deleteIfExists(staged);
                 return;
             }
-            hdfs.publishEvidence(properties.getDirectory(), alertId, captureDate(item.capturedAtMs()),
-                    work.token(), Files.readAllBytes(staged));
+            var path = bundles.location(alertId);
+            byte[] payload = Files.readAllBytes(staged);
+            if (path == null) {
+                hdfs.publishEvidence(properties.getDirectory(), alertId, captureDate(item.capturedAtMs()),
+                        work.token(), payload);
+            } else {
+                hdfs.publishBundleVideo(path, work.token(), payload);
+            }
             var status = start == item.capturedAtMs() - BEFORE_MS && end == item.capturedAtMs() + AFTER_MS
                     ? READY : PARTIAL;
             if (mapper.finish(alertId, work.token(), status, null) == 1) { Files.deleteIfExists(staged); }

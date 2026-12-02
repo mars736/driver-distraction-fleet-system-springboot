@@ -41,6 +41,41 @@ alert:
 
 业务键为 `(alertId, revision)`，`source` 为 `CREATED`、`DIRECT_REVIEW`、`APPEAL` 或 `BACKFILL`。未知归属、摄像头及行为编码字段可为 `null`。消费者直接读取日期分区内的 `batch-*.jsonl`，隐藏临时文件和验收目录均在该范围之外。
 
+## 按车队归档及旧数据回填
+
+已有 MySQL 实例按顺序执行 20261201_alert_hdfs_layout_and_live_rating.sql
+和 20261202_hdfs_archive_owner.sql。新库直接用 schema.sql。
+在本机配置增加 alert.archive.fleet-directory，推荐设置为 /fleet-safety/fleets。
+保留 file.upload-dir 指向原图片目录，以便复制以前的关键帧。已有视频按原 video.evidence.directory 查找。
+开启车队目录后，归档任务会依序重放 MySQL 中已经确认同步的旧批次，并继续接收新事件。重复执行时核对 HDFS 文件内容再确认同步。
+
+目录使用告警创建时保存的车队编号（fleet.fleet_no）、司机账号（sys_user.username）、事发北京时间日期和告警 ID。
+司机与告警所属车队通过数据库关联校验。后续复核、撤销和证据读取沿用当时保存的编号。
+
+~~~text
+/fleet-safety/fleets/F001/F001D002/2026-12-01/alert-00008241/
+├── alert.json
+├── revisions/revision-000001.json
+├── revisions/revision-000002.json
+├── evidence.json
+├── evidence.mp4
+└── keyframes/
+    ├── 01-before.jpg
+    ├── 02-trigger.jpg
+    └── 03-after.jpg
+~~~
+
+归属缺失时使用 fleet-unknown 或 driver-unknown，含路径分隔符等不适合作为 HDFS 单级名称的编号使用可逆编码。
+alert.json 保存事件身份和事发归属。新告警生成版本 1，确认和撤销追加版本，状态取截止时间内版本号最大的记录。
+视频和帧在证据任务结束后写入 evidence.json，缺失的文件会标记为 MISSING，视频尚无可用片段时会标记为 UNAVAILABLE。
+页面接口仍使用原地址。证据回填可以从旧数字目录复制视频和关键帧。视频优先从新目录读取，关键帧优先读现有本地文件。
+只凭数据库可以重建告警记录及版本，视频和关键帧需要保留原文件才能迁移。
+
+原 JSONL 批次仍用于 Hadoop 周批。保留已有 alert.archive.directory 配置时，node1 的作业无需更新。
+如果要把计算输入集中到 /fleet-safety/ratings/alert-input，请在第一次启用车队目录前确定该路径，暂停提交周批并等待正在执行的作业结束，
+将该路径同时配置到 alert.archive.directory 及 node1 的 run.sh 第三个参数，再启用回填。HDFS 应用账号需要两个新目录的写权限。
+已经完成新版回填的实例迁移目录时，需要单独复制文件并核查清单。部署完成后再决定何时清理旧目录。
+
 ## 验收
 
 - 创建或复核一条测试告警，等待一个调度周期。查询批次同步时间、尝试次数及最近一次错误。集群断开期间可继续操作告警，集群恢复后观察已有批次重试。

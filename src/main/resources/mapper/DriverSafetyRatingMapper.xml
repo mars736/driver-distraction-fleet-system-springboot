@@ -33,6 +33,45 @@
         SELECT EXISTS(SELECT 1 FROM alert_archive_outbox o LEFT JOIN alert_archive_batch b ON b.id=o.batch_id
         WHERE <include refid="archiveCutoff"/> AND b.synced_at IS NULL)
     </select>
+    <select id="hasPendingFleetArchive" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM alert_archive_outbox o LEFT JOIN alert_archive_batch b ON b.id=o.batch_id
+        WHERE <include refid="archiveCutoff"/> AND b.fleet_synced_at IS NULL)
+    </select>
+
+    <select id="nextRefresh" resultType="long">
+        SELECT q.driver_id FROM driver_safety_rating_refresh q
+        WHERE q.requested_at&lt;=#{cutoff} AND NOT EXISTS (
+            SELECT 1 FROM alert_archive_outbox o LEFT JOIN alert_archive_batch b ON b.id=o.batch_id
+            WHERE o.driver_id=q.driver_id AND <include refid="archiveCutoff"/> AND
+                (b.synced_at IS NULL <if test="fleetLayout">OR b.fleet_synced_at IS NULL</if>)
+        )
+        ORDER BY q.requested_at,q.driver_id LIMIT 1 FOR UPDATE SKIP LOCKED
+    </select>
+
+    <select id="refreshDriver" resultType="service.rating.DriverSafetyRating$Roster">
+        SELECT u.id AS driver_id,u.create_time AS registered_at,
+            EXISTS(SELECT 1 FROM transport_task t WHERE t.driver_id=u.id AND t.status='COMPLETED'
+                AND t.ended_at BETWEEN u.create_time AND #{cutoff}) AS has_driving_history
+        FROM sys_user u WHERE u.id=#{driver} AND u.role='DRIVER' AND u.create_time&lt;=#{cutoff}
+    </select>
+
+    <select id="refreshViolations" resultType="service.rating.DriverSafetyRating$Violation">
+        WITH versions AS (
+            SELECT o.captured_at,o.record_type,o.status,
+                ROW_NUMBER() OVER (PARTITION BY o.alert_id ORDER BY o.revision DESC) AS version_order
+            FROM alert_archive_outbox o JOIN alert_archive_batch b ON b.id=o.batch_id
+            WHERE o.driver_id=#{driver} AND b.synced_at IS NOT NULL AND <include refid="archiveCutoff"/>
+        )
+        SELECT captured_at,record_type FROM versions
+        WHERE version_order=1 AND status IN ('OPEN','CONFIRMED') AND record_type IN ('SMS_ALERT','BACKLOG')
+            AND captured_at&gt;=#{registeredAt}
+    </select>
+
+    <update id="completeRefresh">
+        UPDATE driver_safety_rating_refresh SET requested_at=NULL,
+            current_batch_id=COALESCE(#{batchId},current_batch_id) WHERE driver_id=#{driver}
+    </update>
+
     <select id="rosterAt" resultType="service.rating.DriverSafetyRating$Roster">
         SELECT u.id AS driver_id,u.create_time AS registered_at,
             EXISTS(SELECT 1 FROM transport_task t WHERE t.driver_id=u.id AND t.status='COMPLETED'
@@ -91,10 +130,24 @@
         UPDATE driver_safety_rating_batch SET status='FAILED',error_message=#{message} WHERE id=#{id}
     </update>
     <select id="currentRatings" resultType="service.rating.DriverSafetyRating$DriverView">
-        SELECT r.driver_id,r.batch_id,r.score,r.level,b.data_as_of,b.published_at,r.has_driving_history
-        FROM driver_safety_rating_control c JOIN driver_safety_rating_result r ON r.batch_id=c.published_batch_id
-            JOIN driver_safety_rating_batch b ON b.id=r.batch_id
-        WHERE c.id=1 AND b.status='PUBLISHED' AND r.driver_id IN
-        <foreach collection="drivers" item="id" open="(" separator="," close=")">#{id}</foreach>
+        WITH candidates AS (
+            SELECT r.driver_id,r.batch_id,r.score,r.level,b.data_as_of,b.published_at,r.has_driving_history,0 AS live
+            FROM driver_safety_rating_control c JOIN driver_safety_rating_result r ON r.batch_id=c.published_batch_id
+                JOIN driver_safety_rating_batch b ON b.id=r.batch_id
+            WHERE c.id=1 AND b.status='PUBLISHED' AND r.driver_id IN
+            <foreach collection="drivers" item="id" open="(" separator="," close=")">#{id}</foreach>
+            UNION ALL
+            SELECT r.driver_id,r.batch_id,r.score,r.level,b.data_as_of,b.published_at,r.has_driving_history,1 AS live
+            FROM driver_safety_rating_refresh q
+                JOIN driver_safety_rating_result r ON r.batch_id=q.current_batch_id AND r.driver_id=q.driver_id
+                JOIN driver_safety_rating_batch b ON b.id=r.batch_id
+            WHERE b.status='PUBLISHED' AND q.driver_id IN
+            <foreach collection="drivers" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ), ranked AS (
+            SELECT candidates.*,ROW_NUMBER() OVER (PARTITION BY driver_id ORDER BY data_as_of DESC,live DESC) AS priority
+            FROM candidates
+        )
+        SELECT driver_id,batch_id,score,level,data_as_of,published_at,has_driving_history
+        FROM ranked WHERE priority=1
     </select>
 </mapper>

@@ -13,6 +13,8 @@ import java.util.List;
 public interface AlertArchiveMapper {
     int advanceRevision(@Param("alertId") long alertId);
 
+    void snapshotOwner(@Param("alertId") long alertId);
+
     int insertEvent(@Param("alertId") long alertId, @Param("source") Source source,
                     @Param("at") LocalDateTime at);
 
@@ -27,6 +29,12 @@ public interface AlertArchiveMapper {
     void advanceBackfill(@Param("last") long last);
 
     Batch lockDueBatch(@Param("at") LocalDateTime at);
+
+    Batch lockDueFleetReplay(@Param("at") LocalDateTime at);
+    int completeFleet(@Param("id") String id, @Param("token") String token, @Param("at") LocalDateTime at);
+    int extendLease(@Param("id") String id, @Param("token") String token, @Param("until") LocalDateTime until);
+    void enqueueMedia(@Param("id") String id, @Param("at") LocalDateTime at);
+    void requestRatings(@Param("id") String id, @Param("at") LocalDateTime at);
 
     List<Long> lockUnassignedEvents(@Param("size") int size);
 

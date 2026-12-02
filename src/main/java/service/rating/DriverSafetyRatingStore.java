@@ -7,7 +7,12 @@ import mapper.DriverSafetyRatingMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import service.alert.archive.AlertArchiveProperties;
 import service.rating.DriverSafetyRating.*;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Duration;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -27,6 +32,7 @@ public class DriverSafetyRatingStore {
     static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final int LIMIT = 100_000;
     private final DriverSafetyRatingProperties properties;
+    private final AlertArchiveProperties archive;
     private final DriverSafetyRatingMapper mapper;
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -65,7 +71,10 @@ public class DriverSafetyRatingStore {
         Batch batch = mapper.active();
         if (batch == null || !expected.id().equals(batch.id()) || batch.status() != Status.PENDING) { return false; }
         if (batch.frozenAt() != null) { return true; }
-        if (!mapper.backfillComplete() || mapper.hasPendingArchive(batch.dataAsOf())) { return false; }
+        if (!mapper.backfillComplete() || mapper.hasPendingArchive(batch.dataAsOf())
+                || (archive.getFleetDirectory() != null && mapper.hasPendingFleetArchive(batch.dataAsOf()))) {
+            return false;
+        }
 
         var roster = mapper.rosterAt(batch.dataAsOf());
         var files = mapper.archivedFiles(batch.dataAsOf());
@@ -104,6 +113,39 @@ public class DriverSafetyRatingStore {
         if (batch == null || !batch.id().equals(id)) { return; }
         mapper.failed(id, message);
         mapper.setActive(null);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public boolean refreshOne(LocalDateTime cutoff) {
+        lock();
+        if (!mapper.backfillComplete()) { return false; }
+        Long id = mapper.nextRefresh(cutoff, archive.getFleetDirectory() != null);
+        if (id == null) { return false; }
+        var driver = mapper.refreshDriver(id, cutoff);
+        if (driver == null) {
+            mapper.completeRefresh(id, null);
+            return true;
+        }
+        var violations = mapper.refreshViolations(id, cutoff, driver.registeredAt());
+        var result = calculate(driver, violations, cutoff);
+        String batch = UUID.randomUUID().toString();
+        mapper.create(batch, cutoff, null);
+        mapper.saveResults(batch, List.of(result));
+        mapper.published(batch, now());
+        mapper.completeRefresh(id, batch);
+        return true;
+    }
+
+    static Result calculate(Roster driver, List<Violation> violations, LocalDateTime cutoff) {
+        BigDecimal penalty = BigDecimal.ZERO;
+        for (Violation violation : violations) {
+            double days = Duration.between(violation.capturedAt(), cutoff).toMillis() / 86_400_000.0;
+            int basis = "SMS_ALERT".equals(violation.recordType()) ? 8 : 2;
+            penalty = penalty.add(BigDecimal.valueOf(basis * StrictMath.pow(0.5, days / 180)));
+        }
+        BigDecimal score = BigDecimal.valueOf(100).subtract(penalty).max(BigDecimal.ZERO)
+                .setScale(1, RoundingMode.HALF_UP);
+        return new Result(driver.driverId(), violations.size(), score, Level.of(score), driver.hasDrivingHistory());
     }
 
     public void attach(List<User> drivers) {

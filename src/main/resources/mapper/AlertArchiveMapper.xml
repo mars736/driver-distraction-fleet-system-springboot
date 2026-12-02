@@ -8,6 +8,14 @@
         WHERE id=#{alertId} AND <include refid="archiveable"/>
     </update>
 
+    <update id="snapshotOwner">
+        UPDATE alert_record a
+        LEFT JOIN fleet f ON f.id=a.fleet_id
+        LEFT JOIN sys_user u ON u.id=a.driver_id AND u.fleet_id=f.id AND u.role='DRIVER'
+        SET a.archive_fleet_no=f.fleet_no,a.archive_username=u.username
+        WHERE a.id=#{alertId} AND a.archive_revision=1
+    </update>
+
     <sql id="eventColumns">
         alert_id,revision,recognition_id,driver_id,vehicle_id,fleet_id,camera_id,captured_at,
         record_type,behavior_code,status,source,recorded_at
@@ -54,6 +62,40 @@
         ORDER BY next_attempt_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
     </select>
 
+    <select id="lockDueFleetReplay" resultType="mapper.AlertArchiveMapper$Batch">
+        SELECT b.id,b.partition_date FROM alert_archive_batch b
+        WHERE b.synced_at IS NOT NULL AND b.fleet_synced_at IS NULL
+            AND b.next_attempt_at&lt;=#{at} AND (b.lease_until IS NULL OR b.lease_until&lt;=#{at})
+            AND EXISTS (SELECT 1 FROM alert_archive_outbox o WHERE o.batch_id=b.id)
+        ORDER BY b.next_attempt_at,b.id LIMIT 1 FOR UPDATE SKIP LOCKED
+    </select>
+
+    <update id="completeFleet">
+        UPDATE alert_archive_batch SET synced_at=COALESCE(synced_at,#{at}),fleet_synced_at=#{at},
+            lease_token=NULL,lease_until=NULL,last_error=NULL
+        WHERE id=#{id} AND lease_token=#{token} AND fleet_synced_at IS NULL
+    </update>
+
+    <update id="extendLease">
+        UPDATE alert_archive_batch SET lease_until=#{until} WHERE id=#{id} AND lease_token=#{token}
+    </update>
+
+    <insert id="enqueueMedia">
+        INSERT IGNORE INTO alert_archive_bundle(alert_id,fleet_id,driver_id,captured_at,next_attempt_at)
+        SELECT alert_id,fleet_id,driver_id,captured_at,
+            GREATEST(#{at}, DATE_ADD(captured_at, INTERVAL 90 SECOND))
+        FROM alert_archive_outbox WHERE batch_id=#{id}
+        ORDER BY alert_id,revision
+    </insert>
+
+    <insert id="requestRatings">
+        INSERT INTO driver_safety_rating_refresh(driver_id,requested_at)
+        SELECT DISTINCT o.driver_id,#{at} FROM alert_archive_outbox o
+        WHERE o.batch_id=#{id} AND o.driver_id IS NOT NULL AND o.status IN ('OPEN','CONFIRMED','REVOKED')
+        ORDER BY o.driver_id
+        ON DUPLICATE KEY UPDATE requested_at=GREATEST(COALESCE(requested_at,#{at}),#{at})
+    </insert>
+
     <select id="lockUnassignedEvents" resultType="long">
         SELECT id FROM alert_archive_outbox WHERE batch_id IS NULL ORDER BY id LIMIT #{size}
         FOR UPDATE SKIP LOCKED
@@ -83,6 +125,6 @@
 
     <update id="retry">
         UPDATE alert_archive_batch SET next_attempt_at=#{at},lease_token=NULL,lease_until=NULL,last_error=#{error}
-        WHERE id=#{id} AND lease_token=#{token} AND synced_at IS NULL
+        WHERE id=#{id} AND lease_token=#{token} AND (synced_at IS NULL OR fleet_synced_at IS NULL)
     </update>
 </mapper>
