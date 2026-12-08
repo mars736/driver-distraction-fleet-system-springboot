@@ -89,22 +89,17 @@ public final class TransportOrders {
         }
     }
 
+    public record DispatchRatingReference(long taskId, String hdfsPath) { }
+
     public record CandidateRow(long driverId, String driverName, Long vehicleId, String plateNo,
-                               ConflictReason unavailableReason, String batchId, BigDecimal score, Level level,
-                               LocalDateTime dataAsOf, LocalDateTime publishedAt, Boolean hasDrivingHistory,
-                               long fleetId, String fleetName) {
-        public SafetyRatingView rating() {
-            return batchId == null ? null : new SafetyRatingView(batchId, score, level, dataAsOf, publishedAt,
-                    Boolean.TRUE.equals(hasDrivingHistory));
-        }
-    }
+                               ConflictReason unavailableReason, long fleetId, String fleetName) { }
 
     public record TransportOrderCandidate(long driverId, String driverName, Long vehicleId, String plateNo,
                             SafetyRatingView safetyRating, boolean eligible, ConflictReason unavailableReason,
                             long fleetId, String fleetName) {
-        public TransportOrderCandidate(CandidateRow row) {
-            this(row.driverId(), row.driverName(), row.vehicleId(), row.plateNo(), row.rating(),
-                    row.unavailableReason() == null, row.unavailableReason(), row.fleetId(), row.fleetName());
+        public TransportOrderCandidate(CandidateRow row, SafetyRatingView rating, ConflictReason reason) {
+            this(row.driverId(), row.driverName(), row.vehicleId(), row.plateNo(), rating,
+                    reason == null, reason, row.fleetId(), row.fleetName());
         }
     }
 

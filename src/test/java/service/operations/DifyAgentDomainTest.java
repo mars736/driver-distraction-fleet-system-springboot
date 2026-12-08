@@ -12,7 +12,7 @@ import dto.operations.Workforce.TaskStatus;
 import entity.Fleet;
 import entity.User;
 import mapper.DifyAgentMapper;
-import mapper.DriverSafetyRatingMapper;
+import service.rating.HdfsDriverRatings;
 import mapper.FleetMapper;
 import mapper.OperationsRecordMapper;
 import mapper.TransportOrderMapper;
@@ -119,12 +119,12 @@ class DifyAgentDomainTest {
         when(orders.detail(9)).thenReturn(order);
         when(orders.lock(9)).thenReturn(9L);
         var service = new TransportOrderService(orders, mock(WorkforceMapper.class), workforce, mock(FleetMapper.class),
-                mock(OperationsRecordMapper.class), mock(OperationLogService.class), mock(DriverSafetyRatingMapper.class));
+                mock(OperationsRecordMapper.class), mock(OperationLogService.class), mock(HdfsDriverRatings.class));
         ReflectionTestUtils.setField(service, "highMinimumRating", Level.A);
         when(orders.dispatchFleets(9)).thenReturn(List.of());
         service.candidates(9, 1, 20);
-        verify(orders).countCandidates(new CandidateFilter(day, day.plusHours(2), Requirement.NORMAL,
-                List.of(5L), false, null, false));
+        verify(orders).candidates(eq(new CandidateFilter(day, day.plusHours(2), Requirement.NORMAL,
+                List.of(5L), false, null, false)), any());
         when(orders.dispatchFleets(9)).thenReturn(List.of(5L, 7L));
         var task = new Task(20, 2, 3, 7, "运输", "测试", day, day.plusHours(2), TaskStatus.PENDING, 1, day,
                 null, null, null, null, null, null, 9L, "TO-9", "A", "B", Requirement.NORMAL);
@@ -143,7 +143,7 @@ class DifyAgentDomainTest {
         var fleets = mock(FleetMapper.class);
         var records = mock(OperationsRecordMapper.class);
         var orders = new TransportOrderService(mapper, mock(WorkforceMapper.class), mock(WorkforceService.class),
-                fleets, records, mock(OperationLogService.class), mock(DriverSafetyRatingMapper.class));
+                fleets, records, mock(OperationLogService.class), mock(HdfsDriverRatings.class));
         ReflectionTestUtils.setField(orders, "highMinimumRating", Level.A);
         var service = new DifyDraftService(drafts, orders, json);
         var id = "44c51ca9-6ed1-4c1e-89a7-d210cb1e1b0f";
@@ -155,9 +155,8 @@ class DifyAgentDomainTest {
 
         assertThatThrownBy(() -> service.orderCandidates(id, 20L, 1, 20)).hasMessageContaining("草稿不存在");
         when(drafts.findDraft(id, 1)).thenReturn(stored);
-        when(mapper.countCandidates(filter)).thenReturn(1L);
-        when(mapper.candidates(eq(filter), any(), eq(0L), eq(20), any())).thenReturn(List.of(
-                new CandidateRow(20, "跨队司机", 10L, "TEST", null, null, null, null, null, null, null, 7, "二队")));
+        when(mapper.candidates(eq(filter), any())).thenReturn(List.of(
+                new CandidateRow(20, "跨队司机", 10L, "TEST", null, 7, "二队")));
         var candidates = service.orderCandidates(id, 20L, 1, 20);
         assertThat(candidates.getList()).singleElement().satisfies(candidate -> {
             assertThat(candidate.driverId()).isEqualTo(20L);

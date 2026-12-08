@@ -156,7 +156,8 @@ CREATE TABLE IF NOT EXISTS alert_archive_outbox (
     batch_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
     UNIQUE KEY uk_alert_archive_version (alert_id, revision),
     KEY idx_alert_archive_events_batch (batch_id, id),
-    KEY idx_alert_archive_driver_version (driver_id, alert_id, revision)
+    KEY idx_alert_archive_driver_version (driver_id, alert_id, revision),
+    KEY idx_archive_driver_input_version (driver_id,id)
 ) COMMENT '用于 HDFS 归档的告警状态事件';
 
 CREATE TABLE IF NOT EXISTS alert_archive_backfill (
@@ -623,6 +624,8 @@ CREATE TABLE IF NOT EXISTS driver_safety_rating_batch (
     stage1_application_id VARCHAR(64) NULL,
     stage2_application_id VARCHAR(64) NULL,
     error_message VARCHAR(255) NULL,
+    target_driver_id BIGINT NULL,
+    hdfs_path VARCHAR(350) NULL,
     UNIQUE KEY uk_safety_rating_week (week_key)
 ) COMMENT '司机长期安全评级批次';
 
@@ -638,6 +641,9 @@ CREATE TABLE IF NOT EXISTS driver_safety_rating_roster (
     driver_id BIGINT NOT NULL,
     registered_at DATETIME(3) NOT NULL,
     has_driving_history BOOLEAN NOT NULL,
+    fleet_no VARCHAR(32) NULL,
+    username VARCHAR(64) NULL,
+    input_version BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (batch_id, driver_id)
 ) COMMENT '评级作业使用的司机冻结名单';
 
@@ -668,6 +674,12 @@ CREATE TABLE IF NOT EXISTS transport_task_dispatch_rating (
     has_driving_history BOOLEAN NOT NULL,
     CONSTRAINT fk_task_dispatch_rating_task FOREIGN KEY (task_id) REFERENCES transport_task(id) ON DELETE CASCADE
 ) COMMENT '高要求订单确认派发时使用的长期安全评级';
+
+CREATE TABLE IF NOT EXISTS transport_task_rating_reference (
+    task_id BIGINT PRIMARY KEY,
+    hdfs_path VARCHAR(500) NOT NULL,
+    CONSTRAINT fk_task_rating_ref_task FOREIGN KEY (task_id) REFERENCES transport_task(id) ON DELETE CASCADE
+);
 
 CREATE TABLE IF NOT EXISTS dify_agent_draft (
     id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,

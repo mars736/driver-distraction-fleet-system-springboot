@@ -12,6 +12,7 @@ import java.util.List;
 @Mapper
 public interface AlertArchiveMapper {
     int advanceRevision(@Param("alertId") long alertId);
+    Long lockRatingDriver(@Param("alertId") long alertId);
 
     void snapshotOwner(@Param("alertId") long alertId);
 

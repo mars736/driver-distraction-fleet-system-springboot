@@ -5,7 +5,6 @@ import common.response.PageResult;
 import dto.operations.TransportOrders.*;
 import dto.operations.Workforce.TaskRequest;
 import lombok.RequiredArgsConstructor;
-import mapper.DriverSafetyRatingMapper;
 import mapper.FleetMapper;
 import mapper.OperationsRecordMapper;
 import mapper.TransportOrderMapper;
@@ -17,11 +16,13 @@ import org.springframework.transaction.annotation.Transactional;
 import service.audit.OperationAction;
 import service.audit.OperationLogService;
 import service.rating.DriverSafetyRating.Level;
+import service.rating.HdfsDriverRatings;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -39,7 +40,7 @@ public class TransportOrderService {
     private final FleetMapper fleets;
     private final OperationsRecordMapper records;
     private final OperationLogService audit;
-    private final DriverSafetyRatingMapper ratings;
+    private final HdfsDriverRatings ratings;
 
     @Value("${transport-orders.high-minimum-rating:A}")
     private Level highMinimumRating;
@@ -99,9 +100,10 @@ public class TransportOrderService {
         admin();
         var order = load(id);
         var snapshots = orders.dispatchRatings(id).stream()
-                .collect(Collectors.toMap(DispatchRatingRow::taskId, DispatchRatingRow::rating));
+                .collect(Collectors.toMap(DispatchRatingReference::taskId, DispatchRatingReference::hdfsPath));
         var history = tasks.orderedTasks(id).stream()
-                .map(task -> new AssignmentHistory(task, snapshots.get(task.id()))).toList();
+                .map(task -> new AssignmentHistory(task, snapshots.containsKey(task.id())
+                        ? ratings.history(snapshots.get(task.id())) : null)).toList();
         return new TransportOrderDetail(order, history, dispatchFleets(order));
     }
 
@@ -137,9 +139,21 @@ public class TransportOrderService {
     }
 
     private PageResult<TransportOrderCandidate> loadCandidates(CandidateFilter filter, int page, int size) {
-        var rows = orders.candidates(filter, now(), offset(page, size), size, acceptedLevels()).stream()
-                .map(TransportOrderCandidate::new).toList();
-        return PageResult.of(rows, orders.countCandidates(filter), page, size);
+        var rows = orders.candidates(filter, now());
+        var current = ratings.current(rows.stream().map(CandidateRow::driverId).toList());
+        Comparator<TransportOrderCandidate> order = Comparator.comparing(TransportOrderCandidate::eligible).reversed();
+        if (filter.rankByRating()) {
+            order = order.thenComparing(row -> row.safetyRating() == null ? null : row.safetyRating().score(),
+                    Comparator.nullsLast(Comparator.reverseOrder()));
+        }
+        var candidates = rows.stream().map(row -> {
+            var reading = current.get(row.driverId());
+            var reason = row.unavailableReason();
+            if (reason == null && filter.requirement() == Requirement.HIGH) { reason = ratingConflict(reading); }
+            return new TransportOrderCandidate(row, reading == null ? null : reading.view(), reason);
+        }).sorted(order.thenComparingLong(TransportOrderCandidate::driverId))
+                .skip(offset(page, size)).limit(size).toList();
+        return PageResult.of(candidates, rows.size(), page, size);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -210,19 +224,23 @@ public class TransportOrderService {
         }
     }
 
+    private ConflictReason ratingConflict(HdfsDriverRatings.Reading reading) {
+        if (reading == null || reading.updating()) { return RATING_UNAVAILABLE; }
+        return acceptedLevels().contains(reading.rating().level()) ? null : RATING_BELOW_REQUIREMENT;
+    }
+
     private void saveRatingForDispatch(long taskId, long driverId) {
-        // 与评级发布串行化，直到任务和评级快照一同提交。
-        ratings.lockPublicationForShare();
-        var current = ratings.currentRatings(List.of(driverId));
-        if (current.isEmpty()) {
-            throw new TransportOrderConflict(RATING_UNAVAILABLE, "高要求任务需要已发布的司机长期评级");
+        // 任务创建持有司机行锁，告警写入在同一把锁下分配输入版本。
+        var current = ratings.current(driverId);
+        var reason = ratingConflict(current);
+        if (reason == RATING_UNAVAILABLE) {
+            throw new TransportOrderConflict(reason, "司机长期评级正在更新或暂不可读，请稍后刷新候选");
         }
-        var rating = current.getFirst().view();
-        if (!acceptedLevels().contains(rating.level())) {
+        if (reason == RATING_BELOW_REQUIREMENT) {
             throw new TransportOrderConflict(RATING_BELOW_REQUIREMENT,
                     "司机长期评级低于订单要求，最低为 " + highMinimumRating + " 级");
         }
-        if (orders.saveDispatchRating(taskId, rating) != 1) {
+        if (orders.saveDispatchRating(taskId, current.rating().historyPath()) != 1) {
             throw new IllegalStateException("派发评级快照保存失败");
         }
     }

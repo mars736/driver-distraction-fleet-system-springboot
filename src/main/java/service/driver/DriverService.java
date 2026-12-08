@@ -14,7 +14,7 @@ import mapper.FleetMapper;
 import mapper.UserMapper;
 import mapper.WorkforceMapper;
 import org.springframework.dao.DuplicateKeyException;
-import service.rating.DriverSafetyRatingStore;
+import service.rating.HdfsDriverRatings;
 import service.vehicle.DriverVehicleBindingGuard;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -41,7 +41,7 @@ public class DriverService {
     private final DriverVehicleBindingGuard bindings;
     private final PasswordEncoder passwordEncoder;
     private final OperationLogService audit;
-    private final DriverSafetyRatingStore ratings;
+    private final HdfsDriverRatings ratings;
 
     public PageResult<User> list(Long fleetId, String keyword, Integer page, Integer pageSize) {
         int currentPage = (page == null || page < 1) ? 1 : page;
@@ -122,6 +122,9 @@ public class DriverService {
         }
         if (passwordChanged) {
             userMapper.updatePassword(user.getId(), user.getPassword(), existing.getTokenVersion() + 1);
+        }
+        if (!Objects.equals(existing.getFleetId(), user.getFleetId()) || !existing.getUsername().equals(user.getUsername())) {
+            ratings.refreshIdentity(user.getId());
         }
         audit.success(OperationAction.DRIVER_UPDATE, user.getId(), user.getFleetId());
         return userMapper.selectById(user.getId());

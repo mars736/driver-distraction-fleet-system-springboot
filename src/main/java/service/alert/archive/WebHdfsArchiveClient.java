@@ -175,36 +175,32 @@ public class WebHdfsArchiveClient {
         return root + "/date=" + date + "/alert-" + alertId;
     }
 
-    public void publishRatingInput(String root, String batchId, String file, byte[] payload)
+    public void publishRatingDocument(String root, String relative, byte[] payload)
             throws IOException, InterruptedException {
-        if (!file.matches("cutoff\\.txt|manifest\\.txt|roster\\.tsv|ready\\.ok")) {
-            throw new IllegalArgumentException("无效的评级输入文件");
-        }
-        publishFile(ratingBatch(root, batchId), file, UUID.randomUUID().toString(), payload);
+        String path = ratingDocument(root, relative);
+        int slash = path.lastIndexOf('/');
+        publishFile(path.substring(0, slash), path.substring(slash + 1), UUID.randomUUID().toString(), payload);
     }
 
-    public byte[] readRatingFile(String root, String batchId, String file, int maxLength)
-            throws IOException, InterruptedException {
-        if (!file.matches("outcome\\.tsv|stage[12]-job\\.txt|attempts/[a-f0-9-]{36}/scores/part-r-00000")) {
-            throw new IllegalArgumentException("无效的评级结果文件");
-        }
-        String path = ratingBatch(root, batchId) + "/" + file;
-        var status = requestToNameNode("GET", path, "GETFILESTATUS");
-        if (status.statusCode() == 404) { return null; }
-        requireStatus(status.statusCode(), 200, "GETFILESTATUS");
-        var info = json.readTree(status.body()).path("FileStatus");
-        long size = info.path("length").asLong(-1);
-        if (size < 0 || size > maxLength || !"FILE".equals(info.path("type").asText())) {
-            throw new IllegalArgumentException("评级结果文件状态或长度无效");
-        }
-        return size == 0 ? new byte[0] : readFile(path, (int) size);
+    public byte[] readRatingDocument(String root, String relative, int limit) throws IOException, InterruptedException {
+        String path = ratingDocument(root, relative);
+        var redirect = requestToNameNode("GET", path, "OPEN&length=" + (limit + 1));
+        if (redirect.statusCode() == 404) { return null; }
+        var location = dataNode(redirect, path);
+        var request = HttpRequest.newBuilder(location).timeout(IO_TIMEOUT).GET().build();
+        var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        requireStatus(response.statusCode(), 200, "OPEN");
+        if (response.body().length > limit) { throw new IOException("评级文件超过大小限制"); }
+        return response.body();
     }
 
-    private String ratingBatch(String root, String batchId) {
-        if (root == null || !root.matches("(?:/[A-Za-z0-9_-]+)+") || !batchId.matches("[a-f0-9-]{36}")) {
-            throw new IllegalArgumentException("评级批次 HDFS 路径无效");
+    private static String ratingDocument(String root, String relative) {
+        if (root == null || !root.matches("(?:/[A-Za-z0-9_-]+)+") || relative == null
+                || !relative.matches("(?:[A-Za-z0-9_~.-]+/)*[A-Za-z0-9_~.-]+")
+                || relative.contains("..")) {
+            throw new IllegalArgumentException("无效的 HDFS 评级文件路径");
         }
-        return root + "/batches/" + batchId;
+        return root + "/" + relative;
     }
 
     private void publishFile(String directory, String fileName, String token, byte[] payload)

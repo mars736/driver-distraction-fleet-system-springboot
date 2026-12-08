@@ -10191,6 +10191,9 @@
           },
           "hasDrivingHistory" : {
             "type" : "boolean"
+          },
+          "updating" : {
+            "type" : "boolean"
           }
         }
       },

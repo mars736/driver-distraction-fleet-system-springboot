@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mars736.driverdistractionfleetsystemspringboot.DriverDistractionFleetSystemSpringbootApplication;
 import common.util.JwtUtil;
 import mapper.DriverSafetyRatingMapper;
+import mapper.TransportOrderMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,19 +13,17 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import service.alert.archive.AlertArchiveProperties;
 import service.alert.archive.AlertArchiveQueue;
 import service.alert.archive.WebHdfsArchiveClient;
 
-import java.net.URI;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -38,7 +37,7 @@ class DriverSafetyRatingIntegrationTest {
     @DynamicPropertySource
     static void datasource(DynamicPropertyRegistry registry) {
         String url = System.getenv("DRIVER_FLEET_RATING_TEST_DB_URL");
-        if (url == null || !url.matches("jdbc:mysql://127\\.0\\.0\\.1:[0-9]+/driver_rating_test(\\?.*)?")) {
+        if (url == null || !url.matches("jdbc:mysql://127\\.0\\.0\\.1:[0-9]+/driver_rating_test(?:_[a-f0-9]{8})?(\\?.*)?")) {
             throw new IllegalArgumentException("评级验收必须使用本机隔离的 driver_rating_test");
         }
         registry.add("spring.datasource.url", () -> url);
@@ -52,168 +51,90 @@ class DriverSafetyRatingIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired JwtUtil jwt;
     @Autowired MockMvc mvc;
+    @Autowired TransportOrderMapper orders;
+    @MockitoBean WebHdfsArchiveClient hdfs;
 
     @Test
-    void backlogBlocksFreezeAndInvalidResultsLeaveTheCurrentRatingVisible() throws Exception {
+    void publishesOnlyHdfsResultsAndMarksNewInputsAsUpdating() throws Exception {
         reset();
-        var now = DriverSafetyRatingStore.now();
+        var at = DriverSafetyRatingStore.now();
         long driver = 901;
-        String admin = adminToken();
-        fixture(driver, now.minusMonths(8));
-        jdbc.update("INSERT INTO alert_archive_backfill(id,through_id,last_id) VALUES(1,1,0)");
-        var rejected = mvc.perform(post("/api/operations/driver-safety-rating/batches").header("Authorization", admin));
-        rejected.andExpect(status().isServiceUnavailable());
+        fixture(driver, at.minusYears(1));
+        jdbc.update("INSERT INTO alert_archive_backfill(id,through_id,last_id) VALUES(1,0,0)");
+        var admin = adminToken();
+        mvc.perform(post("/api/operations/driver-safety-rating/batches").header("Authorization", admin))
+                .andExpect(status().isServiceUnavailable());
         settings.setEnabled(true);
         try {
-            long actor = jdbc.queryForObject("SELECT id FROM sys_user WHERE username='admin'", Long.class);
-            mvc.perform(post("/api/operations/driver-safety-rating/batches")
-                    .header("Authorization", "Bearer " + jwt.generateToken(driver, 0))).andExpect(status().isForbidden());
-            var response = mvc.perform(post("/api/operations/driver-safety-rating/batches")
-                            .header("Authorization", "Bearer " + jwt.generateToken(actor, 0)))
-                    .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("PENDING")).andReturn();
-            String id = json.readTree(response.getResponse().getContentAsByteArray()).path("data").path("batchId").asText();
-            mvc.perform(post("/api/operations/driver-safety-rating/batches").header("Authorization", admin))
-                    .andExpect(status().isConflict());
-            var hdfs = mock(WebHdfsArchiveClient.class);
-            var worker = new DriverSafetyRatingWorker(store, mapper, settings, new AlertArchiveProperties(), hdfs);
-            worker.runOnce(now.plusSeconds(2));
+            var batch = store.manual();
+            var worker = new DriverSafetyRatingWorker(store, mapper, settings, new AlertArchiveProperties(), hdfs, json, orders);
+            addVersion(at, driver, 1, "OPEN");
+            worker.runOnce(at.plusSeconds(1));
             verifyNoInteractions(hdfs);
-            jdbc.update("UPDATE alert_archive_backfill SET last_id=1 WHERE id=1");
+            var archive = archiveQueue.claim(at.plusSeconds(2), 10);
+            assertThat(archiveQueue.complete(archive, at.plusSeconds(2), true)).isTrue();
+            worker.runOnce(at.plusSeconds(3));
+            String path = store.get(batch.id()).hdfsPath();
+            assertThat(path).matches("batches/[0-9-]+/full-[0-9-]+");
+            verify(hdfs).publishRatingDocument(anyString(), eq(path + "/source-manifest.txt"), argThat(input ->
+                    new String(input, java.nio.charset.StandardCharsets.UTF_8).contains(archive.batch().id())));
+            when(hdfs.readRatingDocument(anyString(), eq(path + "/outcome.json"), anyInt())).thenReturn(bytes("""
+                    {"attempt":"attempt-001","status":"SUCCEEDED","stage1ApplicationId":"application_100_0001","stage2ApplicationId":"application_100_0002"}
+                    """));
+            worker.runOnce(at.plusSeconds(4));
+            assertThat(store.get(batch.id()).status()).isEqualTo(DriverSafetyRating.Status.PUBLISHED);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM driver_safety_rating_result", Integer.class)).isZero();
 
-            jdbc.update("""
-                    INSERT INTO alert_archive_outbox(alert_id,revision,recognition_id,driver_id,vehicle_id,captured_at,record_type,status,source,recorded_at)
-                    VALUES(1,0,1,?,1,?,'BACKLOG','CONFIRMED','BACKFILL',?)
-                    """, driver, now.minusDays(1), now);
-            worker.runOnce(now.plusSeconds(3));
-            verifyNoInteractions(hdfs);
-            String archived = UUID.randomUUID().toString();
-            jdbc.update("INSERT INTO alert_archive_batch(id,partition_date,next_attempt_at,synced_at) VALUES(?,?,?,?)",
-                    archived, now.toLocalDate(), now, now);
-            jdbc.update("UPDATE alert_archive_outbox SET batch_id=? WHERE alert_id=1", archived);
-            worker.runOnce(now.plusSeconds(4));
-            assertThat(store.get(id).status()).isEqualTo(DriverSafetyRating.Status.RUNNING);
-            verify(hdfs).publishRatingInput(anyString(), eq(id), eq("manifest.txt"), argThat(bytes ->
-                    new String(bytes, java.nio.charset.StandardCharsets.UTF_8).contains("batch-" + archived + ".jsonl")));
-            String attempt = UUID.randomUUID().toString();
-            when(hdfs.readRatingFile(anyString(), eq(id), eq("outcome.tsv"), anyInt()))
-                    .thenReturn(bytes("SUCCEEDED\t" + attempt + "\tapplication_100_0001\tapplication_100_0002\n"));
-            when(hdfs.readRatingFile(anyString(), eq(id), startsWith("attempts/"), anyInt()))
-                    .thenReturn(bytes(driver + "\t1\t98.0\tS\tfalse\n"));
-            worker.runOnce(now.plusSeconds(5));
-            assertThat(store.get(id).status()).isEqualTo(DriverSafetyRating.Status.PUBLISHED);
+            var owner = mapper.ratingOwners(java.util.List.of(driver)).getFirst();
+            String directory = "drivers/" + owner.fleetNo() + "/" + owner.username();
+            var result = new DriverSafetyRating.PublishedRating(driver, owner.fleetNo(), owner.username(), batch.id(),
+                    new java.math.BigDecimal("92.0"), DriverSafetyRating.Level.A, at, at, false, 1,
+                    owner.inputVersion(), DriverSafetyRating.RULE_VERSION, directory + "/history/test.json");
+            when(hdfs.readRatingDocument(anyString(), eq(directory + "/current.json"), anyInt()))
+                    .thenReturn(json.writeValueAsBytes(result));
             mvc.perform(get("/api/drivers/" + driver).header("Authorization", admin))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.safetyRating.level").value("S"))
-                    .andExpect(jsonPath("$.data.safetyRating.batchId").value(id));
-            mvc.perform(get("/api/drivers").header("Authorization", admin))
-                    .andExpect(jsonPath("$.data.list[0].safetyRating.score").value(98.0));
-            var later = store.manual();
-            worker.runOnce(now.plusSeconds(6));
-            when(hdfs.readRatingFile(anyString(), eq(later.id()), eq("outcome.tsv"), anyInt()))
-                    .thenReturn(bytes("SUCCEEDED\t" + attempt + "\tapplication_100_0003\tapplication_100_0004\n"));
-            when(hdfs.readRatingFile(anyString(), eq(later.id()), startsWith("attempts/"), anyInt()))
-                    .thenReturn(bytes(driver + "\t0\t50.0\tD\tfalse\n"));
-            worker.runOnce(now.plusSeconds(7));
-            assertThat(store.get(later.id()).status()).isEqualTo(DriverSafetyRating.Status.FAILED);
-            assertThat(mapper.currentRatings(java.util.List.of(driver)).getFirst().batchId()).isEqualTo(id);
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.safetyRating.score").value(92.0))
+                    .andExpect(jsonPath("$.data.safetyRating.updating").value(false));
+            addVersion(at.plusSeconds(5), driver, 2, "REVOKED");
+            mvc.perform(get("/api/drivers/" + driver).header("Authorization", admin))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.safetyRating.updating").value(true));
         } finally {
             settings.setEnabled(false);
         }
     }
 
     @Test
-    @EnabledIfEnvironmentVariable(named = "DRIVER_FLEET_RATING_YARN_OUTPUT_ROOT", matches = ".+")
-    void importsTheRealTwoStageYarnOutputAndPublishesAllGradeLevels() throws Exception {
-        reset();
-        String root = System.getenv("DRIVER_FLEET_RATING_YARN_OUTPUT_ROOT");
-        String id = UUID.fromString(System.getenv("DRIVER_FLEET_RATING_YARN_BATCH")).toString();
-        LocalDateTime cutoff = LocalDateTime.parse(System.getenv("DRIVER_FLEET_RATING_YARN_CUTOFF"));
-        for (long driver = 101; driver <= 106; driver++) {
-            fixture(driver, LocalDateTime.of(2025, 1, 1, 0, 0));
-            jdbc.update("INSERT INTO driver_safety_rating_roster VALUES(?,?,?,?)",
-                    id, driver, LocalDateTime.of(2025, 1, 1, 0, 0), driver > 101);
-        }
-        jdbc.update("INSERT INTO driver_safety_rating_batch(id,status,data_as_of,frozen_at) VALUES(?,'RUNNING',?,?)",
-                id, cutoff, cutoff);
-        jdbc.update("UPDATE driver_safety_rating_control SET active_batch_id=?", id);
-        var properties = new DriverSafetyRatingProperties();
-        properties.setDirectory(root);
-        var archive = new AlertArchiveProperties();
-        archive.setWebhdfsUri(URI.create(System.getenv("DRIVER_FLEET_HDFS_LIVE_URI")));
-        archive.setUser(System.getenv("DRIVER_FLEET_HDFS_LIVE_USER"));
-        archive.setDatanodes(Map.of("node1", System.getenv("DRIVER_FLEET_HDFS_LIVE_NODE1"),
-                "node2", System.getenv("DRIVER_FLEET_HDFS_LIVE_NODE2"), "node3", System.getenv("DRIVER_FLEET_HDFS_LIVE_NODE3")));
-        var worker = new DriverSafetyRatingWorker(store, mapper, properties, archive, new WebHdfsArchiveClient(archive, json));
-        worker.runOnce(cutoff.plusHours(1));
-        var published = store.get(id);
-        assertThat(published.status()).isEqualTo(DriverSafetyRating.Status.PUBLISHED);
-        assertThat(published.stage1ApplicationId()).startsWith("application_");
-        assertThat(published.stage2ApplicationId()).startsWith("application_").isNotEqualTo(published.stage1ApplicationId());
-        assertThat(jdbc.queryForList("""
-                SELECT CONCAT(driver_id,':',event_count,':',score,':',level)
-                FROM driver_safety_rating_result WHERE batch_id=? ORDER BY driver_id
-                """, String.class, id))
-                .containsExactly("101:0:100.0:S", "102:1:92.0:A", "103:3:76.0:B",
-                        "104:5:66.0:C", "105:6:52.0:D", "106:1:96.0:S");
-        mvc.perform(get("/api/drivers/104").header("Authorization", adminToken()))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.safetyRating.level").value("C"));
-        System.out.println("Verified YARN rating publication: " + published.stage1ApplicationId() + " "
-                + published.stage2ApplicationId() + ", drivers=6");
-    }
-
-    @Test
-    void weeklyBoundaryAndPublishedLevelBoundariesUseBeijingTimeAndRoundedScore() {
-        LocalDate monday = LocalDate.of(2026, 11, 30);
-        assertThat(DriverSafetyRatingStore.weekAt(monday.atTime(1, 59))).isEqualTo(monday.minusWeeks(1));
-        assertThat(DriverSafetyRatingStore.weekAt(monday.atTime(2, 0))).isEqualTo(monday);
-        assertThat(DriverSafetyRatingWorker.parseResult("1\t1\t95.0\tS\ttrue").level()).isEqualTo(DriverSafetyRating.Level.S);
-        assertThat(DriverSafetyRatingWorker.parseResult("1\t2\t85.0\tA\ttrue").level()).isEqualTo(DriverSafetyRating.Level.A);
-        assertThat(DriverSafetyRatingWorker.parseResult("1\t3\t70.0\tB\ttrue").level()).isEqualTo(DriverSafetyRating.Level.B);
-        assertThat(DriverSafetyRatingWorker.parseResult("1\t4\t60.0\tC\ttrue").level()).isEqualTo(DriverSafetyRating.Level.C);
-        assertThat(DriverSafetyRatingWorker.parseResult("1\t5\t59.9\tD\ttrue").level()).isEqualTo(DriverSafetyRating.Level.D);
-        assertThatThrownBy(() -> DriverSafetyRatingWorker.parseResult("1\t7\t60.0\tD\ttrue"))
-                .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void onlyDurableRatingChangesRecalculateTheDriverAndOlderWeeklyResultsStayBehind() {
+    void driverBatchWaitsForDurableInputAndFreezesOnlyThatDriver() {
         reset();
         var at = DriverSafetyRatingStore.now();
         long driver = 901;
         fixture(driver, at.minusYears(1));
+        fixture(902, at.minusYears(1));
         jdbc.update("INSERT INTO alert_archive_backfill(id,through_id,last_id) VALUES(1,0,0)");
-
+        jdbc.update("INSERT INTO driver_safety_rating_batch(id,status,week_key,data_as_of,hdfs_path) VALUES(?,'PUBLISHED',?,?,'batches/previous')",
+                UUID.randomUUID().toString(), DriverSafetyRatingStore.weekAt(at), at);
         archiveVersion(at, driver, 1, "OPEN");
-        assertThat(store.refreshOne(at.plusSeconds(1))).isTrue();
-        var pending = mapper.currentRatings(java.util.List.of(driver)).getFirst();
-        assertThat(pending.score()).isEqualByComparingTo("92.0");
-
-        addVersion(at, driver, 2, "CONFIRMED");
-        assertThat(store.refreshOne(at.plusSeconds(2))).isFalse();
+        addVersion(at.plusSeconds(1), driver, 2, "CONFIRMED");
+        var unrelated = store.next(at.plusSeconds(2));
+        assertThat(unrelated.targetDriverId()).isEqualTo(902);
+        assertThat(store.freeze(unrelated, at.plusSeconds(2))).isTrue();
+        assertThat(mapper.loadRoster(unrelated.id())).extracting(DriverSafetyRating.Roster::driverId).containsExactly(902L);
+        store.fail(unrelated.id(), "test retry");
         var confirmed = archiveQueue.claim(at.plusSeconds(2), 10);
         assertThat(archiveQueue.complete(confirmed, at.plusSeconds(2), true)).isTrue();
-        assertThat(archiveQueue.complete(confirmed, at.plusSeconds(2), true)).isFalse();
-        assertThat(store.refreshOne(at.plusSeconds(3))).isTrue();
-        var current = mapper.currentRatings(java.util.List.of(driver)).getFirst();
-        assertThat(current.score()).isEqualByComparingTo("92.0");
-        assertThat(current.level()).isEqualTo(DriverSafetyRating.Level.A);
-        assertThat(jdbc.queryForObject("""
-                SELECT event_count FROM driver_safety_rating_result WHERE batch_id=? AND driver_id=?
-                """, Integer.class, current.batchId(), driver)).isEqualTo(1);
-        assertThat(store.refreshOne(at.plusSeconds(3))).isFalse();
+        var next = store.next(at.plusSeconds(3));
+        assertThat(next.targetDriverId()).isEqualTo(driver);
+        assertThat(store.freeze(next, at.plusSeconds(3))).isTrue();
+        assertThat(mapper.loadRoster(next.id()).getFirst().inputVersion())
+                .isEqualTo(mapper.ratingOwners(java.util.List.of(driver)).getFirst().inputVersion());
+        assertThat(mapper.loadFiles(next.id())).hasSize(2);
+    }
 
-        var weekly = store.next(at.plusSeconds(1));
-        assertThat(weekly).isNotNull();
-        mapper.saveResults(weekly.id(), java.util.List.of(new DriverSafetyRating.Result(driver, 0,
-                new java.math.BigDecimal("100.0"), DriverSafetyRating.Level.S, false)));
-        mapper.published(weekly.id(), at.plusSeconds(4));
-        mapper.setPublished(weekly.id());
-        assertThat(mapper.currentRatings(java.util.List.of(driver)).getFirst().batchId()).isEqualTo(current.batchId());
-
-        archiveVersion(at.plusSeconds(5), driver, 3, "REVOKED");
-        assertThat(store.refreshOne(at.plusSeconds(6))).isTrue();
-        var revoked = mapper.currentRatings(java.util.List.of(driver)).getFirst();
-        assertThat(revoked.score()).isEqualByComparingTo("100.0");
-        assertThat(revoked.level()).isEqualTo(DriverSafetyRating.Level.S);
+    @Test
+    void weeklyBoundaryUsesBeijingTime() {
+        LocalDate monday = LocalDate.of(2026, 11, 30);
+        assertThat(DriverSafetyRatingStore.weekAt(monday.atTime(1, 59))).isEqualTo(monday.minusWeeks(1));
+        assertThat(DriverSafetyRatingStore.weekAt(monday.atTime(2, 0))).isEqualTo(monday);
     }
 
     private void archiveVersion(LocalDateTime at, long driver, int revision, String status) {
@@ -243,8 +164,8 @@ class DriverSafetyRatingIntegrationTest {
 
     private void fixture(long driver, LocalDateTime registered) {
         jdbc.update("""
-                INSERT INTO sys_user(id,username,password,name,role,create_time)
-                VALUES(?,?, 'fixture', '评级测试司机', 'DRIVER', ?)
+                INSERT INTO sys_user(id,username,password,name,role,create_time,fleet_id)
+                VALUES(?,?, 'fixture', '评级测试司机', 'DRIVER', ?, (SELECT MIN(id) FROM fleet))
                 """, driver, "rating-fixture-" + driver, registered);
     }
 

@@ -23,6 +23,7 @@ public class AlertArchiveQueue {
     public void record(long alertId, ArchiveEvent.Source source) {
         // 归档版本沿用告警行锁。只有有效告警类型进入归档。
         if (mapper.advanceRevision(alertId) != 1) { return; }
+        mapper.lockRatingDriver(alertId);
         if (source == ArchiveEvent.Source.CREATED) { mapper.snapshotOwner(alertId); }
         if (mapper.insertEvent(alertId, source, LocalDateTime.now(ZONE)) != 1) {
             throw new IllegalStateException("保存告警归档事件失败");
