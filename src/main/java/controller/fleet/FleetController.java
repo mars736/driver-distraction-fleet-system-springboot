@@ -1,5 +1,6 @@
 package controller.fleet;
 
+import common.exception.BusinessException;
 import common.response.PageResult;
 import common.response.Result;
 import entity.Fleet;
@@ -7,7 +8,6 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import service.fleet.FleetInUseException;
 import service.fleet.FleetService;
 
 /**
@@ -49,15 +49,14 @@ public class FleetController {
         return Result.success();
     }
 
-    @ExceptionHandler(FleetInUseException.class)
-    public ResponseEntity<Result<Void>> fleetInUse(FleetInUseException exception) {
-        return ResponseEntity.status(exception.getCode())
-                .body(Result.error(exception.getCode(), exception.getMessage()));
-    }
-
     @DeleteMapping("/{id}")
-    public Result<Void> delete(@PathVariable Long id) {
-        fleetService.delete(id);
-        return Result.success();
+    public ResponseEntity<Result<Void>> delete(@PathVariable Long id) {
+        try {
+            fleetService.delete(id);
+            return ResponseEntity.ok(Result.success());
+        } catch (BusinessException exception) {
+            return ResponseEntity.status(exception.getCode())
+                    .body(Result.error(exception.getCode(), exception.getMessage()));
+        }
     }
 }

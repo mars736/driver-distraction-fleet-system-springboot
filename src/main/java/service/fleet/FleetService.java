@@ -11,6 +11,7 @@ import mapper.FleetMapper;
 import mapper.TransportOrderMapper;
 import mapper.UserMapper;
 import mapper.VehicleMapper;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -88,10 +89,15 @@ public class FleetService {
         int vehicleCount = vehicleMapper.countByFleetId(id);
         long driverCount = userMapper.countDrivers(id, null);
         long orderCount = orders.count(id, null, null);
-        if (vehicleCount > 0 || driverCount > 0 || orderCount > 0) {
-            throw new FleetInUseException(vehicleCount, driverCount, orderCount);
+        var references = fleetMapper.archiveReferences(id);
+        if (vehicleCount > 0 || driverCount > 0 || orderCount > 0 || !references.isEmpty()) {
+            throw new FleetInUseException(vehicleCount, driverCount, orderCount, references);
         }
-        fleetMapper.deleteById(id);
+        try {
+            fleetMapper.deleteById(id);
+        } catch (DataIntegrityViolationException conflict) {
+            throw new BusinessException(409, "车队仍有关联数据，请刷新后检查车辆、账号、承运范围和历史记录");
+        }
         audit.success(OperationAction.FLEET_DELETE, id, id);
         log.info("删除车队 id={}", id);
     }

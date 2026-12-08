@@ -3,9 +3,20 @@
 <mapper namespace="mapper.VehicleTelemetryMapper">
     <insert id="insertSample">
         INSERT INTO vehicle_telemetry (vehicle_id, driver_id, sampled_at, latitude, longitude, speed_kmh, received_at, coordinate_system)
-        VALUES (#{vehicleId}, #{driverId}, #{sampledAt}, #{latitude}, #{longitude}, #{speedKmh,jdbcType=DOUBLE}, #{receivedAt}, 'GCJ-02')
+        VALUES (#{vehicleId}, #{driverId}, #{sampledAt}, #{latitude}, #{longitude}, #{speedKmh,jdbcType=DOUBLE},
+            #{receivedAt}, #{coordinateSystem})
         ON DUPLICATE KEY UPDATE sampled_at = vehicle_telemetry.sampled_at
     </insert>
+
+    <select id="mileageAnchor" resultType="vo.telemetry.VehiclePosition">
+        SELECT t.vehicle_id,t.driver_id,t.sampled_at,t.latitude,t.longitude,t.speed_kmh,t.received_at,t.coordinate_system
+        FROM vehicle v JOIN vehicle_telemetry t ON t.ingest_id=v.gps_last_telemetry_id WHERE v.id=#{vehicleId}
+    </select>
+
+    <update id="advanceMileage">
+        UPDATE vehicle SET gps_total_km=gps_total_km+#{legKm},gps_last_telemetry_id=#{ingestId},update_time=update_time
+        WHERE id=#{vehicleId}
+    </update>
 
     <select id="findSpeedAt" resultType="java.lang.Double">
         SELECT speed_kmh FROM vehicle_telemetry

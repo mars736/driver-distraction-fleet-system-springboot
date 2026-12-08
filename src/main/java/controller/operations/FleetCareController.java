@@ -1,102 +1,122 @@
 package controller.operations;
 
+import common.response.PageResult;
 import common.response.Result;
 import dto.operations.FleetCare.*;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
 import service.operations.FleetCareService;
+import service.operations.OperationsReminderService;
 
+import java.io.IOException;
 import java.time.LocalDate;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/operations/fleet")
+@RequestMapping("/api/operations/fleet-care")
 @RequiredArgsConstructor
 public class FleetCareController {
     private final FleetCareService service;
+    private final OperationsReminderService reminders;
 
-    @GetMapping("/vehicles/{id}/odometer")
-    public Result<Odometer> odometer(@PathVariable long id) { return Result.success(service.odometer(id)); }
-
-    @PutMapping("/vehicles/{id}/odometer")
-    public Result<Odometer> saveOdometer(@PathVariable long id, @Valid @RequestBody OdometerRequest request) {
-        return Result.success(service.saveOdometer(id, request));
+    @GetMapping("/vehicles/{vehicleId}/mileage")
+    public Result<Mileage> mileage(@PathVariable long vehicleId) {
+        return Result.success(service.mileage(vehicleId));
     }
 
-    @GetMapping("/vehicles/{id}/maintenance")
-    public Result<List<Plan>> plans(@PathVariable long id, @RequestParam(defaultValue = "1") int page,
-                                    @RequestParam(defaultValue = "20") int pageSize) {
-        return Result.success(service.plans(id, page, pageSize));
+    @GetMapping("/plans")
+    public Result<List<Plan>> plans(@RequestParam(required = false) Long vehicleId) {
+        return Result.success(service.plans(vehicleId));
     }
 
-    @PostMapping("/vehicles/{id}/maintenance")
-    public Result<Plan> createPlan(@PathVariable long id, @Valid @RequestBody PlanRequest request) {
-        return Result.success(service.createPlan(id, request));
+    @PutMapping("/plans/{vehicleId}")
+    public Result<Plan> savePlan(@PathVariable long vehicleId, @Valid @RequestBody PlanRequest input) {
+        return Result.success(service.savePlan(vehicleId, input));
     }
 
-    @PostMapping("/maintenance/{id}/complete")
-    public Result<Plan> completePlan(@PathVariable long id, @Valid @RequestBody ServiceCompletion request) {
-        return Result.success(service.completePlan(id, request));
+    @PostMapping("/plans/{vehicleId}/complete")
+    public Result<Plan> completePlan(@PathVariable long vehicleId, @Valid @RequestBody CompletePlan input) {
+        return Result.success(service.completePlan(vehicleId, input));
     }
 
-    @PatchMapping("/maintenance/{id}/enabled")
-    public Result<Plan> setPlanEnabled(@PathVariable long id, @RequestParam boolean enabled) {
-        return Result.success(service.setPlanEnabled(id, enabled));
+    @GetMapping("/repairs")
+    public Result<PageResult<Repair>> repairs(@RequestParam(required = false) Long vehicleId,
+                                             @RequestParam(required = false) RepairStatus status,
+                                             @RequestParam(defaultValue = "1") int page,
+                                             @RequestParam(defaultValue = "20") int pageSize) {
+        return Result.success(service.repairs(vehicleId, status, page, pageSize));
     }
 
-    @PostMapping("/vehicles/{id}/repairs")
-    public Result<Repair> repair(@PathVariable long id, @Valid @RequestBody RepairRequest request) {
-        return Result.success(service.reportRepair(id, request));
+    @PostMapping("/repairs")
+    public Result<Repair> createRepair(@Valid @RequestBody RepairRequest input) {
+        return Result.success(service.reportRepair(input));
     }
 
-    @GetMapping("/vehicles/{id}/repairs")
-    public Result<List<Repair>> repairs(@PathVariable long id, @RequestParam(required = false) RepairStatus status,
-                                        @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int pageSize) {
-        return Result.success(service.repairs(id, status, page, pageSize));
+    @PostMapping("/repairs/{id}/start")
+    public Result<Repair> startRepair(@PathVariable long id) {
+        return Result.success(service.startRepair(id));
     }
 
-    @PostMapping("/repairs/{id}/transition")
-    public Result<Repair> transition(@PathVariable long id, @Valid @RequestBody RepairTransition request) {
-        return Result.success(service.transitionRepair(id, request));
+    @PostMapping("/repairs/{id}/complete")
+    public Result<Repair> completeRepair(@PathVariable long id) {
+        return Result.success(service.completeRepair(id));
     }
 
-    @PostMapping("/repairs/{id}/acceptance-rejection")
-    public Result<Repair> rejectAcceptance(@PathVariable long id, @Valid @RequestBody RepairRejection request) {
-        return Result.success(service.rejectAcceptance(id, request));
+    @GetMapping("/certificates")
+    public Result<List<Certificate>> certificates(@RequestParam(required = false) SubjectType subjectType,
+                                                   @RequestParam(required = false) Long subjectId) {
+        return Result.success(service.certificates(subjectType, subjectId));
     }
 
-    @GetMapping("/repairs/{id}/history")
-    public Result<List<RepairEvent>> repairHistory(@PathVariable long id) {
-        return Result.success(service.repairHistory(id));
+    @PostMapping(path = "/certificates/{subjectType}/{subjectId}/{certificateType}/images",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Result<Certificate> replaceImages(@PathVariable SubjectType subjectType, @PathVariable long subjectId,
+                                             @PathVariable CertificateType certificateType,
+                                             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate expiresOn,
+                                             MultipartHttpServletRequest request) throws IOException {
+        return Result.success(service.replaceImages(subjectType, subjectId, certificateType, expiresOn,
+                request.getMultiFileMap()));
     }
 
-    @PostMapping("/vehicles/{id}/fuel")
-    public Result<Long> createFuel(@PathVariable long id, @Valid @RequestBody FuelRequest request) {
-        return Result.success(service.createFuel(id, request));
+    @PatchMapping("/certificates/{id}/expiry")
+    public Result<Certificate> changeExpiry(@PathVariable long id, @Valid @RequestBody ExpiryRequest input) {
+        return Result.success(service.changeExpiry(id, input));
     }
 
-    @PutMapping("/fuel/{id}")
-    public Result<Long> updateFuel(@PathVariable long id, @Valid @RequestBody FuelRequest request) {
-        return Result.success(service.updateFuel(id, request));
+    @GetMapping("/certificate-images/{id}")
+    public ResponseEntity<byte[]> image(@PathVariable long id) {
+        var image = service.image(id);
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType(image.contentType()))
+                .cacheControl(CacheControl.noStore()).header("X-Content-Type-Options", "nosniff")
+                .body(image.imageBytes());
     }
 
-    @PostMapping("/fuel/{id}/void")
-    public Result<Long> voidFuel(@PathVariable long id, @Valid @RequestBody FuelVoid request) {
-        return Result.success(service.voidFuel(id, request));
+    @GetMapping("/fuel-records")
+    public Result<PageResult<Fuel>> fuelRecords(@RequestParam(required = false) Long vehicleId,
+                                               @RequestParam(required = false) Long driverId,
+                                               @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
+                                               @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end,
+                                               @RequestParam(defaultValue = "1") int page,
+                                               @RequestParam(defaultValue = "20") int pageSize) {
+        return Result.success(service.fuelRecords(vehicleId, driverId, start, end, page, pageSize));
     }
 
-    @GetMapping("/fuel/{id}/revisions")
-    public Result<List<FuelRevision>> fuelHistory(@PathVariable long id) {
-        return Result.success(service.fuelHistory(id));
+    @PostMapping("/fuel-records")
+    public Result<Fuel> createFuel(@Valid @RequestBody FuelRequest input) {
+        return Result.success(service.createFuel(input));
     }
 
-    @GetMapping("/vehicles/{id}/fuel")
-    public Result<FuelOverview> fuel(@PathVariable long id,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end,
-            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int pageSize) {
-        return Result.success(service.fuel(id, start, end, page, pageSize));
+    @GetMapping("/reminders")
+    public Result<PageResult<Reminder>> reminders(@RequestParam(required = false) SourceType sourceType,
+                                                  @RequestParam(required = false) Long fleetId,
+                                                  @RequestParam(defaultValue = "1") int page,
+                                                  @RequestParam(defaultValue = "20") int pageSize) {
+        return Result.success(reminders.reminders(sourceType, fleetId, page, pageSize));
     }
 }

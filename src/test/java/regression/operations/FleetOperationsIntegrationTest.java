@@ -3,7 +3,9 @@ package regression.operations;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mars736.driverdistractionfleetsystemspringboot.DriverDistractionFleetSystemSpringbootApplication;
+import common.exception.BusinessException;
 import common.util.JwtUtil;
+import dto.auth.RefreshTokenRequest;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,8 +15,10 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import service.auth.AuthService;
 import service.rating.DriverSafetyRating;
 import service.rating.HdfsDriverRatings;
 import service.operations.OperationsReminderService;
@@ -44,13 +48,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class FleetOperationsIntegrationTest {
     private static final String WORK = "/api/operations/workforce";
     private static final String ORDERS = "/api/operations/transport-orders";
-    private static final String CARE = "/api/operations/fleet";
-    private static final String OPS = "/api/operations";
+    private static final String CARE = "/api/operations/fleet-care";
 
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
     @Autowired JwtUtil jwt;
+    @Autowired AuthService auth;
     @Autowired OperationsReminderService reminders;
     @MockitoBean HdfsDriverRatings ratings;
 
@@ -79,13 +83,9 @@ class FleetOperationsIntegrationTest {
     @AfterEach
     void cleanup() {
         jdbc.update("DELETE FROM operation_reminder WHERE fleet_id=?", fleet);
-        jdbc.update("DELETE e FROM vehicle_repair_event e JOIN vehicle_repair r ON r.id=e.repair_id "
-                + "JOIN vehicle v ON v.id=r.vehicle_id WHERE v.fleet_id=?", fleet);
-        jdbc.update("DELETE e FROM fuel_record_revision e JOIN fuel_record f ON f.id=e.fuel_id "
-                + "JOIN vehicle v ON v.id=f.vehicle_id WHERE v.fleet_id=?", fleet);
         jdbc.update("DELETE c FROM operation_certificate c JOIN vehicle v ON v.id=c.subject_id WHERE c.subject_type='VEHICLE' AND v.fleet_id=?", fleet);
         jdbc.update("DELETE c FROM operation_certificate c JOIN sys_user u ON u.id=c.subject_id WHERE c.subject_type='DRIVER' AND u.fleet_id=?", fleet);
-        for (String table : List.of("vehicle_odometer", "vehicle_maintenance_plan", "vehicle_repair", "fuel_record")) {
+        for (String table : List.of("vehicle_telemetry", "vehicle_maintenance_plan", "vehicle_repair", "fuel_record")) {
             jdbc.update("DELETE FROM " + table + " WHERE vehicle_id IN (SELECT id FROM vehicle WHERE fleet_id=?)", fleet);
         }
         jdbc.update("DELETE FROM driver_leave WHERE fleet_id=?", fleet);
@@ -532,251 +532,216 @@ class FleetOperationsIntegrationTest {
     }
 
     @Test
-    void maintenanceAndCertificatesProduceDurableRemindersWithIndependentCycles() throws Exception {
-        String path = CARE + "/vehicles/" + vehicle;
-        call(HttpMethod.PUT, path + "/odometer", admin, Map.of("odometerKm", 1510, "measuredAt", now.minusMinutes(5)), 200);
-        call(HttpMethod.PUT, path + "/odometer", admin, Map.of("odometerKm", 1500, "measuredAt", now.minusMinutes(1)), 409);
-        long plan = id(call(HttpMethod.POST, path + "/maintenance", admin,
-                Map.of("name", "更换滤芯", "intervalKm", 500, "lastServiceOdometerKm", 1000), 200));
-        long certificate = id(certificate(today.minusDays(1), 0));
-        reminders.scan();
-        reminders.scan();
-        var history = call(HttpMethod.GET, OPS + "/reminders?fleetId=" + fleet, admin, null, 200);
-        assertThat(history).hasSize(2);
-        assertThat(find(history, "MAINTENANCE").path("stage").asText()).isEqualTo("DUE");
-        assertThat(find(history, "CERTIFICATE").path("stage").asText()).isEqualTo("EXPIRED");
-        call(HttpMethod.GET, OPS + "/reminders", driver, null, 403);
-
-        var completed = call(HttpMethod.POST, CARE + "/maintenance/" + plan + "/complete", admin,
-                Map.of("cycle", 1, "odometerKm", 1510), 200);
-        assertThat(completed.path("cycle").asInt()).isEqualTo(2);
-        assertThat(completed.path("nextOdometerKm").asDouble()).isEqualTo(2010);
-        call(HttpMethod.POST, CARE + "/maintenance/" + plan + "/complete", admin, Map.of("cycle", 1, "odometerKm", 1510), 409);
-        assertThat(id(certificate(today.plusDays(5), 1))).isEqualTo(certificate);
-
-        reminders.scan();
-        reminders.scan();
-        history = call(HttpMethod.GET, OPS + "/reminders?fleetId=" + fleet, admin, null, 200);
-        assertThat(history).hasSize(4);
-        assertThat(find(history, "CERTIFICATE").path("stage").asText()).isEqualTo("DUE_SOON");
-        assertThat(find(history, "MAINTENANCE").path("cycleKey").asText()).isEqualTo("2");
-    }
-
-    @Test
-    void repairRejectsSkippedStatesAndRequiresSettlementAmount() throws Exception {
-        long id = id(call(HttpMethod.POST, CARE + "/vehicles/" + vehicle + "/repairs", admin,
-                Map.of("description", "制动检查"), 200));
-        String path = CARE + "/repairs/" + id + "/transition";
-        call(HttpMethod.POST, path, admin, Map.of("status", "DONE"), 409);
-        call(HttpMethod.POST, path, admin, Map.of("status", "ASSIGNED"), 400);
-        call(HttpMethod.POST, path, admin, Map.of("status", "ASSIGNED", "assignee", "维修组"), 200);
-        for (String state : List.of("IN_REPAIR", "DONE", "ACCEPTED")) {
-            call(HttpMethod.POST, path, admin, Map.of("status", state, "shop", "测试维修厂"), 200);
+    void logoutInvalidatesATokenRenewedByAnOverlappingRequest() throws Exception {
+        var input = new RefreshTokenRequest();
+        input.setToken(jwt.generateToken(driver, 0));
+        try (var connection = jdbc.getDataSource().getConnection(); var pool = Executors.newFixedThreadPool(2)) {
+            connection.setAutoCommit(false);
+            try (var lock = connection.prepareStatement("SELECT id FROM sys_user WHERE id=? FOR UPDATE")) {
+                lock.setLong(1, driver);
+                try (var row = lock.executeQuery()) { assertThat(row.next()).isTrue(); }
+            }
+            var renewal = pool.submit(() -> {
+                try { return auth.refresh(input); }
+                catch (BusinessException expired) {
+                    assertThat(expired.getCode()).isEqualTo(401);
+                    return null;
+                }
+            });
+            var logout = pool.submit(() -> auth.logout(driver));
+            try {
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (true) {
+                    var waiters = jdbc.queryForObject("""
+                            SELECT COUNT(DISTINCT w.REQUESTING_THREAD_ID)
+                            FROM performance_schema.data_lock_waits w
+                            JOIN performance_schema.data_locks l
+                              ON l.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID AND l.ENGINE=w.ENGINE
+                            WHERE l.OBJECT_SCHEMA=DATABASE() AND l.OBJECT_NAME='sys_user'
+                              AND l.INDEX_NAME='PRIMARY' AND l.LOCK_DATA=?
+                            """, Integer.class, Long.toString(driver));
+                    if (waiters == 2) { break; }
+                    assertThat(System.nanoTime()).as("both requests reached the same account").isLessThan(deadline);
+                    Thread.sleep(25);
+                }
+            } finally {
+                connection.commit();
+            }
+            String issued = renewal.get(10, TimeUnit.SECONDS);
+            logout.get(10, TimeUnit.SECONDS);
+            if (issued != null) {
+                mvc.perform(request(HttpMethod.GET, "/api/auth/me").header("Authorization", "Bearer " + issued))
+                        .andExpect(status().isUnauthorized());
+            }
+            mvc.perform(request(HttpMethod.GET, "/api/auth/me").header("Authorization", "Bearer " + input.getToken()))
+                    .andExpect(status().isUnauthorized());
         }
-        call(HttpMethod.POST, path, admin, Map.of("status", "SETTLED"), 400);
-        var terminal = call(HttpMethod.POST, path, admin, Map.of("status", "SETTLED", "cost", 108.55), 200);
-        assertThat(terminal.path("cost").asDouble()).isEqualTo(108.55);
-        assertThat(terminal.path("status").asText()).isEqualTo("SETTLED");
     }
 
     @Test
-    void historicalFuelEditsRecomputeNeighboringIntervalsAndPeerStatus() throws Exception {
-        long peer = vehicle("b");
-        LocalDate start = today.minusDays(5);
-        for (int i = 0; i < 4; i++) {
-            fuel(peer, start.plusDays(i).atTime(8, 0), 10, 800 + 100 * i);
-        }
-        long previous = fuel(vehicle, start.atTime(9, 0), 15, 1000);
-        fuel(vehicle, start.plusDays(1).atTime(9, 0), 20, 1100);
-        String query = CARE + "/vehicles/" + vehicle + "/fuel?start=" + start.plusDays(1) + "&end=" + today;
-        var view = call(HttpMethod.GET, query, admin, null, 200);
-        assertThat(view.path("peerSamples").asInt()).isEqualTo(3);
-        assertThat(view.path("peerAverage").asDouble()).isEqualTo(10);
-        assertThat(view.path("rows").get(0).path("status").asText()).isEqualTo("ABNORMAL");
-        assertThat(view.path("rows").get(0).path("record").path("litersPer100Km").asDouble()).isEqualTo(20);
-
-        call(HttpMethod.PUT, CARE + "/fuel/" + previous, admin, fuelCorrection(start.atTime(9, 0), 15, 900, "FULL", 1), 200);
-        view = call(HttpMethod.GET, query, admin, null, 200);
-        assertThat(view.path("rows").get(0).path("status").asText()).isEqualTo("NORMAL");
-        call(HttpMethod.PUT, CARE + "/fuel/" + previous, admin, fuelCorrection(start.atTime(9, 0), 15, 1100, "FULL", 2), 200);
-        view = call(HttpMethod.GET, query, admin, null, 200);
-        assertThat(view.path("rows").get(0).path("status").asText()).isEqualTo("ODOMETER_INVALID");
-    }
-
-    @Test
-    void fullTankIntervalsHandlePartialUnknownCorrectionsAndVoids() throws Exception {
-        var start = today.minusDays(6).atTime(9, 0);
-        long opening = fuel(vehicle, start, 40, 1000, "FULL");
-        long middle = fuel(vehicle, start.plusDays(1), 20, 1100, "PARTIAL");
-        long closing = fuel(vehicle, start.plusDays(2), 30, 1200, "FULL");
-        long unknown = fuel(vehicle, start.plusDays(3), 10, 1250, "UNKNOWN");
-        long nextFull = fuel(vehicle, start.plusDays(4), 25, 1300, "FULL");
-        String all = CARE + "/vehicles/" + vehicle + "/fuel?start=" + start.toLocalDate() + "&end=" + today;
-        var rows = call(HttpMethod.GET, all, admin, null, 200).path("rows");
-        assertThat(fuelRow(rows, opening).path("status").asText()).isEqualTo("NO_PREVIOUS");
-        assertThat(fuelRow(rows, middle).path("status").asText()).isEqualTo("PARTIAL");
-        assertThat(fuelRow(rows, middle).path("record").path("litersPer100Km").isNull()).isTrue();
-        assertThat(fuelRow(rows, unknown).path("status").asText()).isEqualTo("UNKNOWN_FILL");
-        assertThat(fuelRow(rows, nextFull).path("status").asText()).isEqualTo("UNKNOWN_IN_INTERVAL");
-        var interval = fuelRow(rows, closing).path("record");
-        assertThat(interval.path("litersPer100Km").asDouble()).isEqualTo(25);
-        assertThat(interval.path("intervalLiters").asDouble()).isEqualTo(50);
-        assertThat(interval.path("previousOdometerKm").asDouble()).isEqualTo(1000);
-        assertThat(LocalDateTime.parse(interval.path("intervalStart").asText())).isEqualTo(start);
-        assertThat(LocalDateTime.parse(interval.path("intervalEnd").asText())).isEqualTo(start.plusDays(2));
-
-        String query = CARE + "/vehicles/" + vehicle + "/fuel?start=" + start.plusDays(2).toLocalDate() + "&end=" + today;
-        assertThat(fuelRow(call(HttpMethod.GET, query, admin, null, 200).path("rows"), closing)
-                .path("record").path("litersPer100Km").asDouble()).isEqualTo(25);
-        String edit = CARE + "/fuel/" + middle;
-        var correction = fuelCorrection(start.plusDays(1), 10, 1100, "PARTIAL", 1);
-        call(HttpMethod.PUT, edit, admin, correction, 200);
-        call(HttpMethod.PUT, edit, admin, correction, 409);
-        assertThat(fuelRow(call(HttpMethod.GET, query, admin, null, 200).path("rows"), closing)
-                .path("record").path("litersPer100Km").asDouble()).isEqualTo(20);
-        call(HttpMethod.POST, edit + "/void", admin, Map.of("reason", "票据作废", "expectedVersion", 2), 200);
-        call(HttpMethod.POST, edit + "/void", admin, Map.of("reason", "重复作废", "expectedVersion", 2), 409);
-        assertThat(fuelRow(call(HttpMethod.GET, query, admin, null, 200).path("rows"), closing)
-                .path("record").path("litersPer100Km").asDouble()).isEqualTo(15);
-        fuel(vehicle, start.plusDays(1), 20, 1100, "PARTIAL");
-        assertThat(fuelRow(call(HttpMethod.GET, query, admin, null, 200).path("rows"), closing)
-                .path("record").path("litersPer100Km").asDouble()).isEqualTo(25);
-
-        var revisions = call(HttpMethod.GET, edit + "/revisions", admin, null, 200);
-        assertThat(revisions).hasSize(2);
-        assertThat(revisions.get(0).path("beforeJson").path("liters").asDouble()).isEqualTo(20);
-        assertThat(revisions.get(0).path("afterJson").path("liters").asDouble()).isEqualTo(10);
-        assertThat(revisions.get(1).path("action").asText()).isEqualTo("VOIDED");
-        assertThat(revisions.get(1).path("operatorId").asLong()).isEqualTo(admin);
-        assertThat(revisions.get(1).path("reason").asText()).isEqualTo("票据作废");
-
-        call(HttpMethod.PUT, CARE + "/fuel/" + unknown, admin,
-                fuelCorrection(start.plusDays(3), 10, 1250, "PARTIAL", 1), 200);
-        assertThat(fuelRow(call(HttpMethod.GET, query, admin, null, 200).path("rows"), nextFull)
-                .path("record").path("litersPer100Km").asDouble()).isEqualTo(35);
-    }
-
-    @Test
-    void concurrentRepairRejectionAndSettlementKeepHistoryAndAdvancePlanOnce() throws Exception {
-        String vehiclePath = CARE + "/vehicles/" + vehicle;
-        long otherAdmin = user("o2", "PLATFORM_ADMIN", null);
-        long other = vehicle("b");
-        var planRequest = Map.of("name", "制动保养", "intervalKm", 500, "lastServiceOdometerKm", 1000);
-        long plan = id(call(HttpMethod.POST, vehiclePath + "/maintenance", admin, planRequest, 200));
-        long otherPlan = id(call(HttpMethod.POST, CARE + "/vehicles/" + other + "/maintenance", admin, planRequest, 200));
-        call(HttpMethod.POST, vehiclePath + "/repairs", admin,
-                Map.of("description", "异车计划", "maintenancePlanId", otherPlan), 409);
-        var report = Map.of("description", "制动维修", "maintenancePlanId", plan);
-        race(() -> rawStatus(HttpMethod.POST, vehiclePath + "/repairs", admin, report),
-                () -> rawStatus(HttpMethod.POST, vehiclePath + "/repairs", otherAdmin, report));
-        var repairs = call(HttpMethod.GET, vehiclePath + "/repairs", admin, null, 200);
-        assertThat(repairs).hasSize(1);
-        long repair = id(repairs.get(0));
-        String path = CARE + "/repairs/" + repair;
-        String transition = path + "/transition";
-        call(HttpMethod.POST, transition, admin, Map.of("status", "ASSIGNED", "assignee", "维修组"), 200);
-        call(HttpMethod.POST, transition, admin, Map.of("status", "IN_REPAIR"), 200);
-        call(HttpMethod.POST, transition, admin, Map.of("status", "DONE", "completedOn", today,
-                "completedOdometerKm", 1500), 200);
-        String rejection = path + "/acceptance-rejection";
-        call(HttpMethod.POST, rejection, admin, Map.of("reason", " "), 400);
-        assertThat(call(HttpMethod.POST, rejection, otherAdmin, Map.of("reason", "验收发现异响"), 200)
-                .path("status").asText()).isEqualTo("IN_REPAIR");
-        call(HttpMethod.POST, transition, admin, Map.of("status", "SETTLED", "cost", 0), 409);
-        call(HttpMethod.POST, transition, admin, Map.of("status", "DONE", "completedOn", today,
-                "completedOdometerKm", 1520), 200);
-        call(HttpMethod.POST, transition, admin, Map.of("status", "ACCEPTED"), 200);
-        String enabled = CARE + "/maintenance/" + plan + "/enabled?enabled=";
-        call(HttpMethod.PATCH, enabled + "false", admin, null, 200);
-        var settle = Map.of("status", "SETTLED", "cost", 100.25, "applyMaintenance", true, "expectedCycle", 1);
-        call(HttpMethod.POST, transition, admin, settle, 409);
-        call(HttpMethod.PATCH, enabled + "true", admin, null, 200);
-        call(HttpMethod.POST, transition, admin, Map.of("status", "SETTLED", "cost", 100.25,
-                "applyMaintenance", true, "expectedCycle", 2), 409);
-        assertThat(call(HttpMethod.POST, transition, admin, settle, 200).path("maintenanceCycleApplied").asInt()).isEqualTo(1);
-        call(HttpMethod.POST, transition, admin, settle, 409);
-        var planView = call(HttpMethod.GET, vehiclePath + "/maintenance", admin, null, 200).get(0);
-        assertThat(planView.path("cycle").asInt()).isEqualTo(2);
-        assertThat(planView.path("nextOdometerKm").asDouble()).isEqualTo(2020);
-        var history = call(HttpMethod.GET, path + "/history", admin, null, 200);
-        assertThat(history.get(4).path("reason").asText()).isEqualTo("验收发现异响");
-        assertThat(history.get(4).path("operatorId").asLong()).isEqualTo(otherAdmin);
-        assertThat(history.get(4).path("completedOdometerKm").asDouble()).isEqualTo(1500);
-        assertThat(history.get(history.size() - 1).path("maintenanceCycleApplied").asInt()).isEqualTo(1);
-    }
-
-    @Test
-    void certificatesUseVersionsAndSeparateTodayFromEarlierReminderStages() throws Exception {
-        String path = OPS + "/certificates";
-        var payload = certificateBody(today, 0);
-        long otherAdmin = user("o2", "PLATFORM_ADMIN", null);
-        race(() -> rawStatus(HttpMethod.PUT, path, admin, payload),
-                () -> rawStatus(HttpMethod.PUT, path, otherAdmin, payload));
-        var all = call(HttpMethod.GET, path + "?subjectType=VEHICLE&subjectId=" + vehicle, admin, null, 200);
-        assertThat(all).hasSize(1);
-        var original = all.get(0);
-        long id = id(original);
-        assertThat(original.path("version").asLong()).isEqualTo(1);
+    void maintenanceMileageUsesOnlyNewOrderedCompatibleSamplesAndResetsOneCycle() throws Exception {
+        String plan = CARE + "/plans/" + vehicle;
+        long at = System.currentTimeMillis() - 150_000;
         jdbc.update("""
-                INSERT INTO operation_reminder(source_type,source_id,cycle_key,stage,fleet_id,subject_type,
-                    subject_id,title,due_date,created_at)
-                VALUES('CERTIFICATE',?,?,'DUE_SOON',?,'VEHICLE',?,'INSURANCE',?,?)
-                """, id, today.toString(), fleet, vehicle, today, now.minusDays(1));
+                INSERT INTO vehicle_telemetry(vehicle_id,driver_id,sampled_at,latitude,longitude,
+                    received_at,coordinate_system) VALUES(?,?,?,24,118,?,'WGS-84')
+                """, vehicle, driver, at, at);
+        call(HttpMethod.PUT, plan, admin, Map.of(), 400);
+        var created = call(HttpMethod.PUT, plan, admin, Map.of("intervalKm", 0.1), 200);
+        assertThat(created.path("baselineOn").asText()).isEqualTo(today.toString());
+        assertThat(created.path("gpsTotalKm").asDouble()).isZero();
+
+        telemetry(at + 10_000, 24.001, "WGS-84");
+        telemetry(at + 20_000, 24.002, "WGS-84");
+        assertThat(call(HttpMethod.GET, CARE + "/vehicles/" + vehicle + "/mileage", admin, null, 200)
+                .path("gpsTotalKm").asDouble()).isBetween(0.110, 0.112);
+        telemetry(at + 20_000, 30, "WGS-84");
+        telemetry(at + 15_000, 24.006, "WGS-84");
+        telemetry(at + 30_000, 24.003, "WGS-84");
+        telemetry(at + 40_000, 24.004, null);
+        telemetry(at + 80_000, 24.005, null);
+        telemetry(at + 90_000, 30, null);
+        var changed = call(HttpMethod.PUT, plan, admin, Map.of("intervalDays", 7, "intervalKm", 0.1), 200);
+        assertThat(changed.path("due").asBoolean()).isTrue();
+        assertThat(changed.path("cycleDistanceKm").asDouble()).isBetween(0.221, 0.223);
+        assertThat(call(HttpMethod.GET, CARE + "/plans", driver, null, 200)).hasSize(1);
+        assertThat(call(HttpMethod.GET, CARE + "/plans", otherDriver, null, 200)).isEmpty();
+        call(HttpMethod.POST, plan + "/complete", admin, Map.of("cycle", 1), 403);
+        call(HttpMethod.POST, plan + "/complete", otherDriver, Map.of("cycle", 1), 404);
         reminders.scan();
         reminders.scan();
-        String remindersPath = OPS + "/reminders?fleetId=" + fleet + "&sourceId=" + id
-                + "&sourceType=CERTIFICATE&subjectType=VEHICLE&subjectId=" + vehicle;
-        var due = call(HttpMethod.GET, remindersPath + "&stage=DUE&createdFrom=" + today + "T00:00:00",
-                admin, null, 200);
-        assertThat(due).hasSize(1);
-        assertThat(due.get(0).path("sourceId").asLong()).isEqualTo(id);
-        assertThat(call(HttpMethod.GET, remindersPath + "&stage=DUE_SOON", admin, null, 200)).hasSize(1);
+        String history = CARE + "/reminders?fleetId=" + fleet + "&sourceType=MAINTENANCE";
+        assertThat(call(HttpMethod.GET, history, driver, null, 200).path("total").asLong()).isEqualTo(1);
+        race(() -> rawStatus(HttpMethod.POST, plan + "/complete", driver, Map.of("cycle", 1)),
+                () -> rawStatus(HttpMethod.POST, plan + "/complete", driver, Map.of("cycle", 1)));
+        assertThat(call(HttpMethod.GET, CARE + "/plans", driver, null, 200).get(0)
+                .path("cycleDistanceKm").asDouble()).isZero();
+        assertThat(call(HttpMethod.GET, history, driver, null, 200).path("total").asLong()).isZero();
+        assertThat(call(HttpMethod.GET, history, admin, null, 200).path("total").asLong()).isEqualTo(1);
+        jdbc.update("UPDATE sys_user SET vehicle_id=NULL WHERE id=?", driver);
+        jdbc.update("UPDATE sys_user SET vehicle_id=? WHERE id=?", vehicle, otherDriver);
+        telemetry(otherDriver, at + 100_000, 30.001, null);
+        telemetry(otherDriver, at + 110_000, 30.002, null);
+        assertThat(call(HttpMethod.GET, CARE + "/vehicles/" + vehicle + "/mileage", admin, null, 200)
+                .path("gpsTotalKm").asDouble()).isBetween(0.332, 0.335);
+    }
 
-        var renewed = certificate(today.plusDays(10), 1);
-        assertThat(id(renewed)).isEqualTo(id);
-        assertThat(renewed.path("version").asLong()).isEqualTo(2);
-        call(HttpMethod.PUT, path, otherAdmin, certificateBody(today.plusDays(20), 1), 409);
-        call(HttpMethod.PUT, path, otherAdmin, certificateBody(today.plusDays(20), 0), 409);
+    @Test
+    void mileageFiltersStationaryNoiseWhileKeepingShortLegsWithMeasuredMotion() throws Exception {
+        long at = System.currentTimeMillis() - 70_000;
+        telemetry(driver, at, 24.0000, null, null);
+        telemetry(driver, at + 10_000, 24.0001, null, null);
+        telemetry(driver, at + 20_000, 24.0001, null, 0.1);
+        telemetry(driver, at + 30_000, 24.0011, null, 0.2);
+        telemetry(driver, at + 40_000, 24.0012, null, 3.0);
+        assertThat(call(HttpMethod.GET, CARE + "/vehicles/" + vehicle + "/mileage", admin, null, 200)
+                .path("gpsTotalKm").asDouble()).isBetween(0.010, 0.012);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vehicle_telemetry WHERE vehicle_id=?",
+                Integer.class, vehicle)).isEqualTo(5);
+    }
+
+    @Test
+    void repairAndFuelHistoryStaysWithTheOriginalDriverAfterRebinding() throws Exception {
+        String repairs = CARE + "/repairs";
+        var description = Map.of("description", "制动检查");
+        call(HttpMethod.POST, repairs, admin, description, 403);
+        call(HttpMethod.POST, repairs, otherDriver, description, 404);
+        call(HttpMethod.POST, repairs, driver, Map.of("description", "制动检查", "vehicleId", Long.MAX_VALUE), 404);
+        long repairId = id(call(HttpMethod.POST, repairs, driver, description, 200));
+        String repair = repairs + "/" + repairId;
+        call(HttpMethod.POST, repair + "/complete", driver, null, 409);
+        call(HttpMethod.POST, repair + "/start", driver, null, 403);
+        assertThat(call(HttpMethod.POST, repair + "/start", admin, null, 200).path("status").asText())
+                .isEqualTo("IN_REPAIR");
+        String fuel = CARE + "/fuel-records";
+        var payload = Map.of("fueledAt", today.atTime(23, 59, 59), "latitude", 24.48,
+                "longitude", 118.08, "coordinateSystem", "WGS-84", "amount", 200.01);
+        call(HttpMethod.POST, fuel, admin, payload, 403);
+        var wrongVehicle = new java.util.HashMap<String, Object>(payload);
+        wrongVehicle.put("vehicleId", Long.MAX_VALUE);
+        call(HttpMethod.POST, fuel, driver, wrongVehicle, 404);
+        call(HttpMethod.POST, fuel, driver, payload, 200);
+        jdbc.update("UPDATE sys_user SET vehicle_id=NULL WHERE id=?", driver);
+        jdbc.update("UPDATE sys_user SET vehicle_id=? WHERE id=?", vehicle, otherDriver);
+        call(HttpMethod.POST, repair + "/complete", otherDriver, null, 404);
+        assertThat(call(HttpMethod.POST, repair + "/complete", driver, null, 200).path("status").asText())
+                .isEqualTo("COMPLETED");
+        assertThat(call(HttpMethod.GET, repairs, driver, null, 200).path("total").asLong()).isEqualTo(1);
+        assertThat(call(HttpMethod.GET, repairs, otherDriver, null, 200).path("total").asLong()).isZero();
+        String dailyFuel = fuel + "?start=" + today + "&end=" + today + "&vehicleId=" + vehicle;
+        var adminFuel = call(HttpMethod.GET, dailyFuel, admin, null, 200);
+        assertThat(adminFuel.path("total").asLong()).isEqualTo(1);
+        assertThat(adminFuel.path("list").get(0).path("driverId").asLong()).isEqualTo(driver);
+        assertThat(call(HttpMethod.GET, dailyFuel, driver, null, 200).path("total").asLong()).isEqualTo(1);
+        assertThat(call(HttpMethod.GET, dailyFuel, otherDriver, null, 200).path("total").asLong()).isZero();
+    }
+
+    @Test
+    void certificateImagesReplaceTogetherAndRemindersTrackTheCurrentDriverAndExpiry() throws Exception {
+        String certificates = CARE + "/certificates";
+        String upload = certificates + "/VEHICLE/" + vehicle + "/INSURANCE/images";
+        var generated = new java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var output = new java.io.ByteArrayOutputStream();
+        assertThat(javax.imageio.ImageIO.write(generated, "png", output)).isTrue();
+        byte[] image = output.toByteArray();
+        var validImage = new MockMultipartFile("image1", "proof.png", "image/png", image);
+        var invalidImage = new MockMultipartFile("image2", "fake.png", "image/png", new byte[]{1, 2, 3});
+        var truncatedImage = new MockMultipartFile("image2", "truncated.png", "image/png",
+                java.util.Arrays.copyOf(image, 33));
+        upload(upload, otherDriver, today, 404, validImage);
+        var certificate = upload(upload, driver, today, 200, validImage);
+        assertThat(certificate.path("expired").asBoolean()).isFalse();
+        long certificateId = id(certificate);
+        String imagePath = CARE + "/certificate-images/" + id(certificate.path("images").get(0));
+        assertThat(mvc.perform(request(HttpMethod.GET, imagePath).header("Authorization", "Bearer " + jwt.generateToken(driver, 0)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray()).isEqualTo(image);
+        call(HttpMethod.GET, imagePath, otherDriver, null, 404);
+        upload(upload, admin, today.plusDays(2), 400, validImage, invalidImage);
+        upload(upload, admin, today.plusDays(2), 400, validImage, truncatedImage);
+        var list = call(HttpMethod.GET, certificates, driver, null, 200);
+        assertThat(id(list.get(0).path("images").get(0))).isEqualTo(id(certificate.path("images").get(0)));
         reminders.scan();
-        assertThat(call(HttpMethod.GET, remindersPath, admin, null, 200)).hasSize(3);
+        reminders.scan();
+        String history = CARE + "/reminders?fleetId=" + fleet + "&sourceType=CERTIFICATE";
+        assertThat(call(HttpMethod.GET, history, driver, null, 200).path("total").asLong()).isEqualTo(1);
+        jdbc.update("UPDATE sys_user SET vehicle_id=NULL WHERE id=?", driver);
+        jdbc.update("UPDATE sys_user SET vehicle_id=? WHERE id=?", vehicle, otherDriver);
+        assertThat(call(HttpMethod.GET, history, driver, null, 200).path("total").asLong()).isZero();
+        reminders.scan();
+        assertThat(call(HttpMethod.GET, history, otherDriver, null, 200).path("total").asLong()).isEqualTo(1);
+        assertThat(call(HttpMethod.GET, history, admin, null, 200).path("total").asLong()).isEqualTo(2);
+        var expired = call(HttpMethod.PATCH, certificates + "/" + certificateId + "/expiry", admin,
+                Map.of("expiresOn", today.minusDays(1)), 200);
+        assertThat(expired.path("expired").asBoolean()).isTrue();
+        assertThat(call(HttpMethod.GET, history, otherDriver, null, 200).path("total").asLong()).isZero();
+        assertThat(upload(upload, otherDriver, today.plusDays(1), 200, validImage).path("images")).hasSize(1);
+        call(HttpMethod.GET, imagePath, admin, null, 404);
     }
 
-    private JsonNode certificate(LocalDate expiry, long expectedVersion) throws Exception {
-        return call(HttpMethod.PUT, OPS + "/certificates", admin, certificateBody(expiry, expectedVersion), 200);
+    private void telemetry(long at, double latitude, String system) throws Exception {
+        telemetry(driver, at, latitude, system);
     }
 
-    private Map<String, Object> certificateBody(LocalDate expiry, long expectedVersion) {
-        return Map.of("subjectType", "VEHICLE", "subjectId", vehicle, "certificateType", "INSURANCE",
-                "expiresOn", expiry, "expectedVersion", expectedVersion);
+    private void telemetry(long driverId, long at, double latitude, String system) throws Exception {
+        telemetry(driverId, at, latitude, system, null);
     }
 
-    private static JsonNode fuelRow(JsonNode rows, long id) {
-        for (JsonNode row : rows) {
-            if (row.path("record").path("id").asLong() == id) { return row; }
-        }
-        throw new AssertionError("Missing fuel row " + id);
+    private void telemetry(long driverId, long at, double latitude, String system, Double speedMps) throws Exception {
+        var data = new java.util.HashMap<String, Object>(Map.of(
+                "vehicleId", vehicle, "sampledAt", at, "latitude", latitude, "longitude", 118));
+        if (system != null) { data.put("coordinateSystem", system); }
+        if (speedMps != null) { data.put("speedMps", speedMps); }
+        call(HttpMethod.POST, "/api/vehicle-telemetry", driverId, data, 200);
     }
 
-    private static JsonNode find(JsonNode history, String source) {
-        for (JsonNode row : history) {
-            if (row.path("sourceType").asText().equals(source)) { return row; }
-        }
-        throw new AssertionError(source);
-    }
-
-    private long fuel(long id, LocalDateTime time, int liters, int km) throws Exception {
-        return fuel(id, time, liters, km, "FULL");
-    }
-
-    private long fuel(long id, LocalDateTime time, int liters, int km, String fillStatus) throws Exception {
-        return call(HttpMethod.POST, CARE + "/vehicles/" + id + "/fuel", admin,
-                Map.of("fueledAt", time, "liters", liters, "unitPrice", 7.25, "odometerKm", km, "fillStatus", fillStatus),
-                200).asLong();
-    }
-
-    private static Map<String, Object> fuelCorrection(LocalDateTime time, int liters, int km, String fillStatus, long version) {
-        return Map.of("fueledAt", time, "liters", liters, "unitPrice", 7.25, "odometerKm", km, "fillStatus", fillStatus,
-                "expectedVersion", version, "reason", "根据票据修正");
+    private JsonNode upload(String path, long actor, LocalDate expiry, int expected, MockMultipartFile... files)
+            throws Exception {
+        var req = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart(path);
+        for (var file : files) { req.file(file); }
+        var result = mvc.perform(req.param("expiresOn", expiry.toString())
+                        .header("Authorization", "Bearer " + jwt.generateToken(actor, 0)))
+                .andExpect(status().is(expected)).andReturn().getResponse();
+        return json.readTree(result.getContentAsByteArray()).path("data");
     }
 
     private long user(String suffix, String role, Long binding) {

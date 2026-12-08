@@ -7,7 +7,6 @@ import controller.telemetry.VehicleTelemetryController;
 import controller.telemetry.VehicleLiveStatusController;
 import controller.audit.OperationLogController;
 import controller.operations.FleetCareController;
-import controller.operations.OperationsReminderController;
 import controller.operations.TransportOrderController;
 import controller.operations.WorkforceController;
 import controller.operations.ViolationDispatchController;
@@ -33,7 +32,7 @@ import java.io.IOException;
         AppealController.class, AlertLiveController.class, AlertReportController.class,
         DriverScoreController.class, VehicleTelemetryController.class, VehicleLiveStatusController.class,
         OperationLogController.class, WorkforceController.class, FleetCareController.class,
-        OperationsReminderController.class, ViolationDispatchController.class, CameraController.class,
+        ViolationDispatchController.class, CameraController.class,
         TransportOrderController.class})
 @Slf4j
 public class AlertApiExceptionHandler {

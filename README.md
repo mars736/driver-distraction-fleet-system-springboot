@@ -40,7 +40,11 @@ Spring Boot 3.5.3 / Java 21 / MyBatis / MySQL。当前提供认证、车队、�
    - `src/main/resources/db/migrations/20261128_transport_dispatch_rating.sql`
    - `src/main/resources/db/migrations/20261128_dify_agent.sql`（启用 Dify 管理助手时）
    - `src/main/resources/db/migrations/20261128_cross_fleet_dispatch.sql`
+   - `src/main/resources/db/migrations/20261201_alert_hdfs_layout_and_live_rating.sql`（包含档案删除校验需要的归档表）
+   - `src/main/resources/db/migrations/20261202_hdfs_archive_owner.sql`
    - `src/main/resources/db/migrations/20261201_retire_shift_attendance.sql`（部署新版后端后归档旧排班及打卡数据）
+   - `src/main/resources/db/migrations/20261208_fleet_care.sql`（从旧版车辆运维升级时执行，先停止旧版后端写入）
+   - `src/main/resources/db/migrations/20261208_fleet_vehicle_archive_integrity.sql`（在车辆运维表升级后执行，补齐档案删除限制）
 
    执行运输订单迁移前，旧库可用以下查询找出缺少关联档案的数据。若有结果，先核对并修复归属，再执行迁移。
 
@@ -92,7 +96,7 @@ Spring Boot 3.5.3 / Java 21 / MyBatis / MySQL。当前提供认证、车队、�
 管理员和司机工作台提供只读统计接口。数据口径、角色和接入路径见 [工作台基础统计](docs/dashboard-statistics.md)。
 告警时间线提供 `GET /api/alerts/{id}/key-frames`，按顺序返回可用的前一帧、触发帧和后一帧。权限及前端接入方式见 [告警关键帧时间线](docs/alert-key-frame-timeline.md)。
 
-车队运营提供司机空闲状态、请假审批、运输任务、维保油耗和证照提醒。接口与移库步骤见 [车队运营联调](docs/fleet-operations.md)。
+车队运营提供司机空闲状态、请假审批、运输任务、车辆保养、维修、加油记录、证照和到期提醒。接口与移库步骤见 [车队运营联调](docs/fleet-operations.md)。
 
 管理员可先登记运输订单与两端地址，再从同车队候选司机中确认派发。司机使用现有任务接口报到，详情返回订单地址。参见 [运输订单与派单联调](docs/transport-orders.md)。
 

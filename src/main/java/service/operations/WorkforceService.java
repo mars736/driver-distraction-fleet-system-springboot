@@ -49,7 +49,10 @@ public class WorkforceService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Leave requestLeave(LeaveRequest input) {
-        var driver = lockDriver(driver().userId());
+        var preview = requireDriver(users.selectById(driver().userId()));
+        var fleet = preview.getFleetId() == null ? null : fleets.lockById(preview.getFleetId());
+        var driver = lockDriver(preview.getId());
+        check(fleet != null && Objects.equals(driver.getFleetId(), fleet.getId()), 409, "司机所属车队已变更，请刷新后重试");
         window(input.startsAt(), input.endsAt(), 366);
         var at = now();
         check(input.endsAt().isAfter(at), 400, "请假结束时间应晚于当前时间");

@@ -1,11 +1,19 @@
 spring:
   application:
     name: driver-distraction-fleet-system-springboot
-  datasource: #todo：后面再去配置，新建一个数据库，名字叫 driver_fleet
+  datasource:
     url: jdbc:mysql://localhost:3306/driver_fleet?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
     username: root
     password: 23dfa3e9479b2e08
     driver-class-name: com.mysql.cj.jdbc.Driver
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 52MB
+
+server:
+  tomcat:
+    max-part-count: 12
 
 mybatis:
   mapper-locations: classpath:mapper/*.xml

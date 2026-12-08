@@ -1,99 +1,87 @@
 package service.operations;
 
 import common.constant.CommonConstant;
-import dto.operations.OperationsReminder.*;
+import common.response.PageResult;
+import dto.operations.FleetCare.*;
 import lombok.RequiredArgsConstructor;
+import mapper.FleetMapper;
 import mapper.OperationsRecordMapper;
 import mapper.OperationsReminderMapper;
-import mapper.UserMapper;
-import mapper.VehicleMapper;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import service.alert.live.OperationsReminderEvent;
-import service.audit.OperationAction;
-import service.audit.OperationLogService;
 
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.util.List;
+import java.util.Objects;
 
-import static service.operations.OperationsAccess.*;
+import static service.operations.FleetCareService.driverScopeOrAdmin;
+import static service.operations.OperationsAccess.now;
+import static service.operations.OperationsAccess.offset;
 
 @Service
 @RequiredArgsConstructor
 public class OperationsReminderService {
+    private static final int CERTIFICATE_DAYS = 30;
+
     private final OperationsReminderMapper mapper;
     private final OperationsRecordMapper records;
-    private final UserMapper users;
-    private final VehicleMapper vehicles;
-    private final OperationLogService audit;
+    private final FleetMapper fleets;
     private final ApplicationEventPublisher events;
+    private final TransactionTemplate transactions;
 
-    @Value("${operations.reminders.certificate-days:30}") private int certificateDays;
-    @Value("${operations.reminders.maintenance-days:7}") private int maintenanceDays;
-    @Value("${operations.reminders.maintenance-km:500}") private BigDecimal maintenanceKm;
-
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Certificate save(CertificateRequest input) {
-        admin();
-        check(input.certificateType().subject() == input.subjectType(), 400, "证照类型与归属不符");
-        check(input.expiresOn().getYear() >= 1000 && input.expiresOn().getYear() <= 9998, 400, "到期日无效");
-        Long fleetId = subjectFleet(input.subjectType(), input.subjectId(), true);
-        var current = mapper.certificate(input);
-        var at = now();
-        if (current == null) {
-            check(input.expectedVersion() == 0, 409, "证照已新增或变更，请刷新");
-            mapper.insertCertificate(input, at);
-        } else {
-            check(current.version() == input.expectedVersion(), 409, "证照已新增或变更，请刷新");
-            check(mapper.renewCertificate(current.id(), input, at) == 1, 409, "证照已变更，请刷新");
-        }
-        var result = mapper.certificate(input);
-        audit.success(OperationAction.CERTIFICATE_SAVE, result.id(), fleetId, input.certificateType().name());
-        return result;
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PageResult<Reminder> reminders(SourceType sourceType, Long fleetId, int page, int size) {
+        var driverId = driverScopeOrAdmin();
+        var today = now().toLocalDate();
+        var until = today.plusDays(CERTIFICATE_DAYS);
+        long offset = offset(page, size);
+        return PageResult.of(mapper.reminders(sourceType, fleetId, driverId, today, until, offset, size),
+                mapper.count(sourceType, fleetId, driverId, today, until), page, size);
     }
 
-    public List<Certificate> certificates(SubjectType type, long id) {
-        admin();
-        subjectFleet(type, id, false);
-        return mapper.certificates(type, id);
-    }
-
-    public List<Reminder> reminders(ReminderFilter filter, int page, int size) {
-        admin();
-        check(filter.createdFrom() == null || filter.createdTo() == null
-                || filter.createdFrom().isBefore(filter.createdTo()), 400, "提醒生成时间范围无效");
-        return mapper.reminders(filter, offset(page, size), size);
-    }
-
-    @Scheduled(cron = "${operations.reminders.cron:0 0 9 * * *}", zone = "Asia/Shanghai")
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Scheduled(cron = "${operations.reminders.cron:0 * * * * *}", zone = "Asia/Shanghai")
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void scan() {
         var at = now();
         var today = at.toLocalDate();
-        for (var entry : mapper.certificateCandidates(today, today.plusDays(certificateDays))) { publish(entry, at); }
-        for (var entry : mapper.maintenanceCandidates(today, today.plusDays(maintenanceDays), maintenanceKm)) { publish(entry, at); }
+        for (var entry : mapper.candidates(today, today.plusDays(CERTIFICATE_DAYS))) {
+            transactions.executeWithoutResult(status -> publish(entry, at));
+        }
     }
 
-    private void publish(Candidate entry, LocalDateTime at) {
-        if (mapper.claim(entry, at) == 1) {
+    private void publish(ReminderCandidate entry, LocalDateTime at) {
+        if (!lockCurrentRecipient(entry) || !mapper.isStillDue(entry, at.toLocalDate())) { return; }
+        boolean maintenance = entry.sourceType() == SourceType.MAINTENANCE;
+        String title = maintenance ? "车辆保养到期" : entry.certificateType().label() + "即将到期";
+        if (!maintenance && entry.dueDate().equals(at.toLocalDate())) {
+            title = entry.certificateType().label() + "今日到期";
+        }
+        if (mapper.claim(entry, title, at) == 1) {
+            boolean vehicle = entry.vehicleId() != null;
+            String stage = maintenance || entry.dueDate().equals(at.toLocalDate()) ? "DUE" : "DUE_SOON";
             events.publishEvent(new OperationsReminderEvent(records.generatedId(), entry.sourceType().name(),
-                    entry.sourceId(), entry.fleetId(), entry.subjectType().name(), entry.subjectId(), entry.stage().name()));
+                    entry.sourceId(), entry.fleetId(), vehicle ? "VEHICLE" : "DRIVER",
+                    vehicle ? entry.vehicleId() : entry.driverId(), stage));
         }
     }
 
-    private Long subjectFleet(SubjectType type, long id, boolean lock) {
-        if (type == SubjectType.VEHICLE) {
-            var row = lock ? records.lockVehicle(id) : vehicles.selectById(id);
-            check(row != null, 404, "车辆不存在");
-            return row.getFleetId();
+    private boolean lockCurrentRecipient(ReminderCandidate entry) {
+        // 与派发和定位使用相同的车队、司机、车辆加锁顺序。每条提醒单独提交。
+        if (entry.fleetId() != null && fleets.lockById(entry.fleetId()) == null) { return false; }
+        var driver = records.lockUser(entry.driverId());
+        if (driver == null || !CommonConstant.ROLE_DRIVER.equals(driver.getRole())
+                || !Boolean.TRUE.equals(driver.getEnabled()) || !Objects.equals(driver.getFleetId(), entry.fleetId())) {
+            return false;
         }
-        var row = lock ? records.lockUser(id) : users.selectById(id);
-        check(row != null && CommonConstant.ROLE_DRIVER.equals(row.getRole()), 404, "司机不存在");
-        return row.getFleetId();
+        if (entry.vehicleId() == null) { return true; }
+        if (!Objects.equals(driver.getVehicleId(), entry.vehicleId())) { return false; }
+        var vehicle = records.lockVehicle(entry.vehicleId());
+        return vehicle != null && Objects.equals(vehicle.getFleetId(), entry.fleetId());
     }
+
 }

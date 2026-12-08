@@ -30,6 +30,12 @@ public interface VehicleMapper {
 
     int deleteById(Long id);
 
+    boolean hasBoundDriver(long id);
+
+    boolean hasActiveTransportTask(long id);
+
+    List<String> archiveReferences(long id);
+
     /** 车牌号查重（全局唯一）：excludeId 用于编辑时排除自己 */
     int countByPlateNo(@Param("plateNo") String plateNo, @Param("excludeId") Long excludeId);
 

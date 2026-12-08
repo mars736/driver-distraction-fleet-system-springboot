@@ -2,7 +2,7 @@
   "openapi" : "3.0.1",
   "info" : {
     "title" : "驾驶员分心识别与车队管理 API",
-    "version" : "2026-12-01",
+    "version" : "2026-12-08",
     "description" : "从验收分支的 Spring MVC 路由和 DTO 导出。目标服务地址以部署配置为准。部分档案接口会用 HTTP 200 返回非 200 的业务 code，请同时检查响应正文。"
   },
   "paths" : {
@@ -69,6 +69,14 @@
           "name" : "id",
           "in" : "path",
           "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }, {
+          "name" : "expectedFleetId",
+          "in" : "query",
+          "required" : false,
           "schema" : {
             "type" : "integer",
             "format" : "int64"
@@ -415,12 +423,12 @@
         }
       }
     },
-    "/api/operations/fleet/vehicles/{id}/odometer" : {
-      "get" : {
+    "/api/operations/fleet-care/plans/{vehicleId}" : {
+      "put" : {
         "tags" : [ "fleet-care-controller" ],
-        "operationId" : "odometer",
+        "operationId" : "savePlan",
         "parameters" : [ {
-          "name" : "id",
+          "name" : "vehicleId",
           "in" : "path",
           "required" : true,
           "schema" : {
@@ -428,13 +436,23 @@
             "format" : "int64"
           }
         } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/PlanRequest"
+              }
+            }
+          },
+          "required" : true
+        },
         "responses" : {
           "200" : {
             "description" : "OK",
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ResultOdometer"
+                  "$ref" : "#/components/schemas/ResultPlan"
                 }
               }
             }
@@ -470,281 +488,6 @@
             }
           }
         }
-      },
-      "put" : {
-        "tags" : [ "fleet-care-controller" ],
-        "operationId" : "saveOdometer",
-        "parameters" : [ {
-          "name" : "id",
-          "in" : "path",
-          "required" : true,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        } ],
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/OdometerRequest"
-              }
-            }
-          },
-          "required" : true
-        },
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResultOdometer"
-                }
-              }
-            }
-          },
-          "401" : {
-            "description" : "未登录或令牌失效",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "403" : {
-            "description" : "权限不足",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "default" : {
-            "description" : "业务或请求错误，使用 code、message、data 响应",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/operations/fleet/fuel/{id}" : {
-      "put" : {
-        "tags" : [ "fleet-care-controller" ],
-        "operationId" : "updateFuel",
-        "parameters" : [ {
-          "name" : "id",
-          "in" : "path",
-          "required" : true,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        } ],
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/FuelRequest"
-              }
-            }
-          },
-          "required" : true
-        },
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResultLong"
-                }
-              }
-            }
-          },
-          "401" : {
-            "description" : "未登录或令牌失效",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "403" : {
-            "description" : "权限不足",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "default" : {
-            "description" : "业务或请求错误，使用 code、message、data 响应",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "409" : {
-            "description" : "加油记录版本已变更或已作废",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          }
-        },
-        "description" : "修正必须提交 fillStatus、expectedVersion 和非空 reason。"
-      }
-    },
-    "/api/operations/certificates" : {
-      "get" : {
-        "tags" : [ "operations-reminder-controller" ],
-        "operationId" : "certificates",
-        "parameters" : [ {
-          "name" : "subjectType",
-          "in" : "query",
-          "required" : true,
-          "schema" : {
-            "type" : "string",
-            "enum" : [ "VEHICLE", "DRIVER" ]
-          }
-        }, {
-          "name" : "subjectId",
-          "in" : "query",
-          "required" : true,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        } ],
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResultListCertificate"
-                }
-              }
-            }
-          },
-          "401" : {
-            "description" : "未登录或令牌失效",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "403" : {
-            "description" : "权限不足",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "default" : {
-            "description" : "业务或请求错误，使用 code、message、data 响应",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "put" : {
-        "tags" : [ "operations-reminder-controller" ],
-        "operationId" : "save",
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/CertificateRequest"
-              }
-            }
-          },
-          "required" : true
-        },
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResultCertificate"
-                }
-              }
-            }
-          },
-          "401" : {
-            "description" : "未登录或令牌失效",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "403" : {
-            "description" : "权限不足",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "default" : {
-            "description" : "业务或请求错误，使用 code、message、data 响应",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "409" : {
-            "description" : "证照已新增或版本已变更",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          }
-        },
-        "description" : "首次登记 expectedVersion=0；续期传当前 version，证照 ID 保持一致。"
       }
     },
     "/api/fleets/{id}" : {
@@ -1634,7 +1377,8 @@
               }
             }
           }
-        }
+        },
+        "description" : "coordinateSystem 支持 WGS-84 和 GCJ-02，省略时使用 GCJ-02。"
       }
     },
     "/api/report-jobs" : {
@@ -3348,14 +3092,14 @@
         "description" : "高要求订单以确认时的最新已发布评级为准。成功后订单详情保留派发评级。重试使用原 Idempotency-Key 和原请求。"
       }
     },
-    "/api/operations/fleet/vehicles/{id}/repairs" : {
+    "/api/operations/fleet-care/repairs" : {
       "get" : {
         "tags" : [ "fleet-care-controller" ],
         "operationId" : "repairs",
         "parameters" : [ {
-          "name" : "id",
-          "in" : "path",
-          "required" : true,
+          "name" : "vehicleId",
+          "in" : "query",
+          "required" : false,
           "schema" : {
             "type" : "integer",
             "format" : "int64"
@@ -3366,7 +3110,7 @@
           "required" : false,
           "schema" : {
             "type" : "string",
-            "enum" : [ "REPORTED", "ASSIGNED", "IN_REPAIR", "DONE", "ACCEPTED", "SETTLED" ]
+            "enum" : [ "REPORTED", "IN_REPAIR", "COMPLETED" ]
           }
         }, {
           "name" : "page",
@@ -3393,7 +3137,7 @@
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ResultListRepair"
+                  "$ref" : "#/components/schemas/ResultPageResultRepair"
                 }
               }
             }
@@ -3432,16 +3176,7 @@
       },
       "post" : {
         "tags" : [ "fleet-care-controller" ],
-        "operationId" : "repair",
-        "parameters" : [ {
-          "name" : "id",
-          "in" : "path",
-          "required" : true,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        } ],
+        "operationId" : "createRepair",
         "requestBody" : {
           "content" : {
             "application/json" : {
@@ -3496,10 +3231,10 @@
         }
       }
     },
-    "/api/operations/fleet/vehicles/{id}/maintenance" : {
-      "get" : {
+    "/api/operations/fleet-care/repairs/{id}/start" : {
+      "post" : {
         "tags" : [ "fleet-care-controller" ],
-        "operationId" : "plans",
+        "operationId" : "startRepair",
         "parameters" : [ {
           "name" : "id",
           "in" : "path",
@@ -3508,24 +3243,6 @@
             "type" : "integer",
             "format" : "int64"
           }
-        }, {
-          "name" : "page",
-          "in" : "query",
-          "required" : false,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int32",
-            "default" : 1
-          }
-        }, {
-          "name" : "pageSize",
-          "in" : "query",
-          "required" : false,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int32",
-            "default" : 20
-          }
         } ],
         "responses" : {
           "200" : {
@@ -3533,7 +3250,7 @@
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ResultListPlan"
+                  "$ref" : "#/components/schemas/ResultRepair"
                 }
               }
             }
@@ -3567,14 +3284,93 @@
                 }
               }
             }
+          },
+          "409" : {
+            "description" : "维修状态已变更",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
           }
         }
-      },
+      }
+    },
+    "/api/operations/fleet-care/repairs/{id}/complete" : {
       "post" : {
         "tags" : [ "fleet-care-controller" ],
-        "operationId" : "createPlan",
+        "operationId" : "completeRepair",
         "parameters" : [ {
           "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ResultRepair"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "未登录或令牌失效",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "权限不足",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "业务或请求错误，使用 code、message、data 响应",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "409" : {
+            "description" : "维修状态已变更",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/operations/fleet-care/plans/{vehicleId}/complete" : {
+      "post" : {
+        "tags" : [ "fleet-care-controller" ],
+        "operationId" : "completePlan",
+        "parameters" : [ {
+          "name" : "vehicleId",
           "in" : "path",
           "required" : true,
           "schema" : {
@@ -3586,7 +3382,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/PlanRequest"
+                "$ref" : "#/components/schemas/CompletePlan"
               }
             }
           },
@@ -3632,18 +3428,36 @@
                 }
               }
             }
+          },
+          "409" : {
+            "description" : "保养周期已更新",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
           }
         }
       }
     },
-    "/api/operations/fleet/vehicles/{id}/fuel" : {
+    "/api/operations/fleet-care/fuel-records" : {
       "get" : {
         "tags" : [ "fleet-care-controller" ],
-        "operationId" : "fuel",
+        "operationId" : "fuelRecords",
         "parameters" : [ {
-          "name" : "id",
-          "in" : "path",
-          "required" : true,
+          "name" : "vehicleId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }, {
+          "name" : "driverId",
+          "in" : "query",
+          "required" : false,
           "schema" : {
             "type" : "integer",
             "format" : "int64"
@@ -3651,7 +3465,7 @@
         }, {
           "name" : "start",
           "in" : "query",
-          "required" : true,
+          "required" : false,
           "schema" : {
             "type" : "string",
             "format" : "date"
@@ -3659,7 +3473,7 @@
         }, {
           "name" : "end",
           "in" : "query",
-          "required" : true,
+          "required" : false,
           "schema" : {
             "type" : "string",
             "format" : "date"
@@ -3689,7 +3503,7 @@
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ResultFuelOverview"
+                  "$ref" : "#/components/schemas/ResultPageResultFuel"
                 }
               }
             }
@@ -3729,15 +3543,6 @@
       "post" : {
         "tags" : [ "fleet-care-controller" ],
         "operationId" : "createFuel",
-        "parameters" : [ {
-          "name" : "id",
-          "in" : "path",
-          "required" : true,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        } ],
         "requestBody" : {
           "content" : {
             "application/json" : {
@@ -3754,7 +3559,7 @@
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ResultLong"
+                  "$ref" : "#/components/schemas/ResultFuel"
                 }
               }
             }
@@ -3792,36 +3597,42 @@
         }
       }
     },
-    "/api/operations/fleet/repairs/{id}/transition" : {
+    "/api/operations/fleet-care/certificates/{subjectType}/{subjectId}/{certificateType}/images" : {
       "post" : {
         "tags" : [ "fleet-care-controller" ],
-        "operationId" : "transition",
+        "operationId" : "replaceImages",
         "parameters" : [ {
-          "name" : "id",
+          "name" : "subjectType",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "enum" : [ "VEHICLE", "DRIVER" ]
+          }
+        }, {
+          "name" : "subjectId",
           "in" : "path",
           "required" : true,
           "schema" : {
             "type" : "integer",
             "format" : "int64"
           }
+        }, {
+          "name" : "certificateType",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "enum" : [ "DRIVER_LICENSE", "DRIVER_QUALIFICATION", "VEHICLE_LICENSE", "INSURANCE", "OPERATING_PERMIT" ]
+          }
         } ],
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/RepairTransition"
-              }
-            }
-          },
-          "required" : true
-        },
         "responses" : {
           "200" : {
             "description" : "OK",
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ResultRepair"
+                  "$ref" : "#/components/schemas/ResultCertificate"
                 }
               }
             }
@@ -3855,209 +3666,76 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "/api/operations/fleet/repairs/{id}/acceptance-rejection" : {
-      "post" : {
-        "tags" : [ "fleet-care-controller" ],
-        "operationId" : "rejectAcceptance",
-        "parameters" : [ {
-          "name" : "id",
-          "in" : "path",
-          "required" : true,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        } ],
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/RepairRejection"
+          },
+          "413" : {
+            "description" : "证照图片超过上传限制",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
               }
             }
-          },
-          "required" : true
+          }
         },
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResultRepair"
-                }
-              }
-            }
-          },
-          "401" : {
-            "description" : "未登录或令牌失效",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "403" : {
-            "description" : "权限不足",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "default" : {
-            "description" : "业务或请求错误，使用 code、message、data 响应",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/operations/fleet/maintenance/{id}/complete" : {
-      "post" : {
-        "tags" : [ "fleet-care-controller" ],
-        "operationId" : "completePlan",
-        "parameters" : [ {
-          "name" : "id",
-          "in" : "path",
-          "required" : true,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        } ],
         "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/ServiceCompletion"
-              }
-            }
-          },
-          "required" : true
-        },
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResultPlan"
-                }
-              }
-            }
-          },
-          "401" : {
-            "description" : "未登录或令牌失效",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "403" : {
-            "description" : "权限不足",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "default" : {
-            "description" : "业务或请求错误，使用 code、message、data 响应",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/operations/fleet/fuel/{id}/void" : {
-      "post" : {
-        "tags" : [ "fleet-care-controller" ],
-        "operationId" : "voidFuel",
-        "parameters" : [ {
-          "name" : "id",
-          "in" : "path",
           "required" : true,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        } ],
-        "requestBody" : {
           "content" : {
-            "application/json" : {
+            "multipart/form-data" : {
               "schema" : {
-                "$ref" : "#/components/schemas/FuelVoid"
-              }
-            }
-          },
-          "required" : true
-        },
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResultLong"
-                }
-              }
-            }
-          },
-          "401" : {
-            "description" : "未登录或令牌失效",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "403" : {
-            "description" : "权限不足",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "default" : {
-            "description" : "业务或请求错误，使用 code、message、data 响应",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
+                "type" : "object",
+                "required" : [ "expiresOn" ],
+                "properties" : {
+                  "expiresOn" : {
+                    "type" : "string",
+                    "format" : "date"
+                  },
+                  "image1" : {
+                    "type" : "string",
+                    "format" : "binary"
+                  },
+                  "image2" : {
+                    "type" : "string",
+                    "format" : "binary"
+                  },
+                  "image3" : {
+                    "type" : "string",
+                    "format" : "binary"
+                  },
+                  "image4" : {
+                    "type" : "string",
+                    "format" : "binary"
+                  },
+                  "image5" : {
+                    "type" : "string",
+                    "format" : "binary"
+                  },
+                  "image6" : {
+                    "type" : "string",
+                    "format" : "binary"
+                  },
+                  "image7" : {
+                    "type" : "string",
+                    "format" : "binary"
+                  },
+                  "image8" : {
+                    "type" : "string",
+                    "format" : "binary"
+                  },
+                  "image9" : {
+                    "type" : "string",
+                    "format" : "binary"
+                  },
+                  "image10" : {
+                    "type" : "string",
+                    "format" : "binary"
+                  }
                 }
               }
             }
           }
-        }
+        },
+        "description" : "提交 1 至 10 张 JPEG 或 PNG，每张最多 5 MiB 和 3200 万像素。上传成功后整组替换当前证照图片。"
       }
     },
     "/api/operations/driver-safety-rating/batches" : {
@@ -5523,10 +5201,10 @@
         }
       }
     },
-    "/api/operations/fleet/maintenance/{id}/enabled" : {
+    "/api/operations/fleet-care/certificates/{id}/expiry" : {
       "patch" : {
         "tags" : [ "fleet-care-controller" ],
-        "operationId" : "setPlanEnabled",
+        "operationId" : "changeExpiry",
         "parameters" : [ {
           "name" : "id",
           "in" : "path",
@@ -5535,21 +5213,24 @@
             "type" : "integer",
             "format" : "int64"
           }
-        }, {
-          "name" : "enabled",
-          "in" : "query",
-          "required" : true,
-          "schema" : {
-            "type" : "boolean"
-          }
         } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ExpiryRequest"
+              }
+            }
+          },
+          "required" : true
+        },
         "responses" : {
           "200" : {
             "description" : "OK",
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ResultPlan"
+                  "$ref" : "#/components/schemas/ResultCertificate"
                 }
               }
             }
@@ -7692,16 +7373,82 @@
         }
       }
     },
-    "/api/operations/reminders" : {
+    "/api/operations/fleet-care/vehicles/{vehicleId}/mileage" : {
       "get" : {
-        "tags" : [ "operations-reminder-controller" ],
-        "operationId" : "reminders",
+        "tags" : [ "fleet-care-controller" ],
+        "operationId" : "mileage",
         "parameters" : [ {
-          "name" : "filter",
-          "in" : "query",
+          "name" : "vehicleId",
+          "in" : "path",
           "required" : true,
           "schema" : {
-            "$ref" : "#/components/schemas/ReminderFilter"
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ResultMileage"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "未登录或令牌失效",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "权限不足",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "业务或请求错误，使用 code、message、data 响应",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/operations/fleet-care/reminders" : {
+      "get" : {
+        "tags" : [ "fleet-care-controller" ],
+        "operationId" : "reminders",
+        "parameters" : [ {
+          "name" : "sourceType",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "enum" : [ "MAINTENANCE", "CERTIFICATE" ]
+          }
+        }, {
+          "name" : "fleetId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
           }
         }, {
           "name" : "page",
@@ -7728,7 +7475,7 @@
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ResultListReminder"
+                  "$ref" : "#/components/schemas/ResultPageResultReminder"
                 }
               }
             }
@@ -7766,14 +7513,14 @@
         }
       }
     },
-    "/api/operations/fleet/repairs/{id}/history" : {
+    "/api/operations/fleet-care/plans" : {
       "get" : {
         "tags" : [ "fleet-care-controller" ],
-        "operationId" : "repairHistory",
+        "operationId" : "plans",
         "parameters" : [ {
-          "name" : "id",
-          "in" : "path",
-          "required" : true,
+          "name" : "vehicleId",
+          "in" : "query",
+          "required" : false,
           "schema" : {
             "type" : "integer",
             "format" : "int64"
@@ -7785,7 +7532,7 @@
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ResultListRepairEvent"
+                  "$ref" : "#/components/schemas/ResultListPlan"
                 }
               }
             }
@@ -7823,10 +7570,75 @@
         }
       }
     },
-    "/api/operations/fleet/fuel/{id}/revisions" : {
+    "/api/operations/fleet-care/certificates" : {
       "get" : {
         "tags" : [ "fleet-care-controller" ],
-        "operationId" : "fuelHistory",
+        "operationId" : "certificates",
+        "parameters" : [ {
+          "name" : "subjectType",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "enum" : [ "VEHICLE", "DRIVER" ]
+          }
+        }, {
+          "name" : "subjectId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ResultListCertificate"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "未登录或令牌失效",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "权限不足",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "业务或请求错误，使用 code、message、data 响应",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/operations/fleet-care/certificate-images/{id}" : {
+      "get" : {
+        "tags" : [ "fleet-care-controller" ],
+        "operationId" : "image",
         "parameters" : [ {
           "name" : "id",
           "in" : "path",
@@ -7840,9 +7652,16 @@
           "200" : {
             "description" : "OK",
             "content" : {
-              "application/json" : {
+              "image/jpeg" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ResultListFuelRevision"
+                  "type" : "string",
+                  "format" : "binary"
+                }
+              },
+              "image/png" : {
+                "schema" : {
+                  "type" : "string",
+                  "format" : "binary"
                 }
               }
             }
@@ -7973,7 +7792,7 @@
           "required" : false,
           "schema" : {
             "type" : "string",
-            "enum" : [ "AUTH_REGISTER", "AUTH_LOGIN", "AUTH_LOGOUT", "AUTH_PASSWORD", "AUTH_ENABLED", "FLEET_CREATE", "FLEET_UPDATE", "FLEET_ENABLED", "FLEET_DELETE", "VEHICLE_CREATE", "VEHICLE_UPDATE", "VEHICLE_MONITOR", "VEHICLE_DELETE", "DRIVER_CREATE", "DRIVER_UPDATE", "DRIVER_STATUS", "DRIVER_BIND_VEHICLE", "DRIVER_DELETE", "CAMERA_CREATE", "CAMERA_UPDATE", "CAMERA_ENABLED", "CAMERA_DELETE", "ALERT_REVIEW", "APPEAL_DECIDE", "ALERT_EXPORT", "RECOGNITION_DELETE", "REPORT_CREATE", "REPORT_DOWNLOAD", "SHIFT_SAVE", "SHIFT_PUNCH", "LEAVE_CREATE", "LEAVE_DECIDE", "TASK_CREATE", "TASK_REPORT", "TASK_CANCEL", "TRANSPORT_ORDER_CREATE", "TRANSPORT_ORDER_UPDATE", "TRANSPORT_ORDER_ASSIGN", "TRANSPORT_ORDER_CANCEL", "ODOMETER_SAVE", "MAINTENANCE_CREATE", "MAINTENANCE_COMPLETE", "MAINTENANCE_ENABLED", "REPAIR_CREATE", "REPAIR_TRANSITION", "FUEL_SAVE", "CERTIFICATE_SAVE", "DISPATCH_ASSIGN", "DISPATCH_START", "DISPATCH_CLOSE", "DISPATCH_PERSONNEL", "DISPATCH_ALERT_REVOKED", "DISPATCH_REVOCATION_WRAPUP", "DISPATCH_LEGACY_REVOCATION" ]
+            "enum" : [ "AUTH_REGISTER", "AUTH_LOGIN", "AUTH_LOGOUT", "AUTH_PASSWORD", "AUTH_ENABLED", "FLEET_CREATE", "FLEET_UPDATE", "FLEET_ENABLED", "FLEET_DELETE", "VEHICLE_CREATE", "VEHICLE_UPDATE", "VEHICLE_MONITOR", "VEHICLE_DELETE", "DRIVER_CREATE", "DRIVER_UPDATE", "DRIVER_STATUS", "DRIVER_BIND_VEHICLE", "DRIVER_DELETE", "CAMERA_CREATE", "CAMERA_UPDATE", "CAMERA_ENABLED", "CAMERA_DELETE", "ALERT_REVIEW", "APPEAL_DECIDE", "ALERT_EXPORT", "RECOGNITION_DELETE", "REPORT_CREATE", "REPORT_DOWNLOAD", "SHIFT_SAVE", "SHIFT_PUNCH", "LEAVE_CREATE", "LEAVE_DECIDE", "TASK_CREATE", "TASK_REPORT", "TASK_CANCEL", "TRANSPORT_ORDER_CREATE", "TRANSPORT_ORDER_UPDATE", "TRANSPORT_ORDER_ASSIGN", "TRANSPORT_ORDER_CANCEL", "ODOMETER_SAVE", "MAINTENANCE_CREATE", "MAINTENANCE_COMPLETE", "MAINTENANCE_ENABLED", "MAINTENANCE_UPDATE", "REPAIR_CREATE", "REPAIR_TRANSITION", "FUEL_SAVE", "CERTIFICATE_SAVE", "DISPATCH_ASSIGN", "DISPATCH_START", "DISPATCH_CLOSE", "DISPATCH_PERSONNEL", "DISPATCH_ALERT_REVOKED", "DISPATCH_REVOCATION_WRAPUP", "DISPATCH_LEGACY_REVOCATION" ]
           }
         }, {
           "name" : "targetId",
@@ -9929,166 +9748,59 @@
           }
         }
       },
-      "OdometerRequest" : {
-        "required" : [ "measuredAt", "odometerKm" ],
+      "PlanRequest" : {
         "type" : "object",
         "properties" : {
-          "odometerKm" : {
-            "minimum" : 0,
-            "exclusiveMinimum" : false,
-            "type" : "number"
+          "intervalDays" : {
+            "type" : "integer",
+            "format" : "int32"
           },
-          "measuredAt" : {
-            "type" : "string",
-            "format" : "date-time"
+          "intervalKm" : {
+            "type" : "number"
           }
         }
       },
-      "Odometer" : {
+      "Plan" : {
         "type" : "object",
         "properties" : {
           "vehicleId" : {
             "type" : "integer",
             "format" : "int64"
           },
-          "odometerKm" : {
-            "type" : "number"
+          "plateNo" : {
+            "type" : "string"
           },
-          "measuredAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "ResultOdometer" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
+          "intervalDays" : {
             "type" : "integer",
             "format" : "int32"
           },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "$ref" : "#/components/schemas/Odometer"
-          }
-        }
-      },
-      "FuelRequest" : {
-        "required" : [ "fillStatus", "fueledAt", "liters", "odometerKm", "unitPrice" ],
-        "type" : "object",
-        "properties" : {
-          "fueledAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "liters" : {
-            "minimum" : 0.01,
-            "exclusiveMinimum" : false,
+          "intervalKm" : {
             "type" : "number"
           },
-          "unitPrice" : {
-            "minimum" : 0.001,
-            "exclusiveMinimum" : false,
-            "type" : "number"
-          },
-          "odometerKm" : {
-            "minimum" : 0,
-            "exclusiveMinimum" : false,
-            "type" : "number"
-          },
-          "fillStatus" : {
-            "type" : "string",
-            "enum" : [ "FULL", "PARTIAL", "UNKNOWN" ]
-          },
-          "expectedVersion" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "reason" : {
-            "maxLength" : 300,
-            "minLength" : 0,
-            "type" : "string"
-          }
-        }
-      },
-      "ResultLong" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
+          "cycle" : {
             "type" : "integer",
             "format" : "int32"
           },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        }
-      },
-      "CertificateRequest" : {
-        "required" : [ "certificateType", "expectedVersion", "expiresOn", "subjectId", "subjectType" ],
-        "type" : "object",
-        "properties" : {
-          "subjectType" : {
-            "type" : "string",
-            "enum" : [ "VEHICLE", "DRIVER" ]
-          },
-          "subjectId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "certificateType" : {
-            "type" : "string",
-            "enum" : [ "INSPECTION", "INSURANCE", "OPERATING_PERMIT", "DRIVER_LICENSE", "DRIVER_QUALIFICATION" ]
-          },
-          "expiresOn" : {
+          "baselineOn" : {
             "type" : "string",
             "format" : "date"
           },
-          "expectedVersion" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        }
-      },
-      "Certificate" : {
-        "type" : "object",
-        "properties" : {
-          "id" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "subjectType" : {
-            "type" : "string",
-            "enum" : [ "VEHICLE", "DRIVER" ]
-          },
-          "subjectId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "certificateType" : {
-            "type" : "string",
-            "enum" : [ "INSPECTION", "INSURANCE", "OPERATING_PERMIT", "DRIVER_LICENSE", "DRIVER_QUALIFICATION" ]
-          },
-          "expiresOn" : {
+          "nextDate" : {
             "type" : "string",
             "format" : "date"
           },
-          "updatedAt" : {
-            "type" : "string",
-            "format" : "date-time"
+          "gpsTotalKm" : {
+            "type" : "number"
           },
-          "version" : {
-            "type" : "integer",
-            "format" : "int64"
+          "cycleDistanceKm" : {
+            "type" : "number"
+          },
+          "due" : {
+            "type" : "boolean"
           }
         }
       },
-      "ResultCertificate" : {
+      "ResultPlan" : {
         "type" : "object",
         "properties" : {
           "code" : {
@@ -10099,7 +9811,7 @@
             "type" : "string"
           },
           "data" : {
-            "$ref" : "#/components/schemas/Certificate"
+            "$ref" : "#/components/schemas/Plan"
           }
         }
       },
@@ -10416,6 +10128,10 @@
             "minimum" : 0,
             "exclusiveMinimum" : false,
             "type" : "number"
+          },
+          "coordinateSystem" : {
+            "type" : "string",
+            "enum" : [ "WGS-84", "GCJ-02" ]
           }
         }
       },
@@ -11253,7 +10969,7 @@
             "minLength" : 0,
             "type" : "string"
           },
-          "maintenancePlanId" : {
+          "vehicleId" : {
             "type" : "integer",
             "format" : "int64"
           }
@@ -11270,25 +10986,22 @@
             "type" : "integer",
             "format" : "int64"
           },
+          "plateNo" : {
+            "type" : "string"
+          },
+          "driverId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "driverName" : {
+            "type" : "string"
+          },
           "description" : {
             "type" : "string"
           },
           "status" : {
             "type" : "string",
-            "enum" : [ "REPORTED", "ASSIGNED", "IN_REPAIR", "DONE", "ACCEPTED", "SETTLED" ]
-          },
-          "assignee" : {
-            "type" : "string"
-          },
-          "repairShop" : {
-            "type" : "string"
-          },
-          "cost" : {
-            "type" : "number"
-          },
-          "createdBy" : {
-            "type" : "integer",
-            "format" : "int64"
+            "enum" : [ "REPORTED", "IN_REPAIR", "COMPLETED" ]
           },
           "createdAt" : {
             "type" : "string",
@@ -11297,21 +11010,6 @@
           "updatedAt" : {
             "type" : "string",
             "format" : "date-time"
-          },
-          "maintenancePlanId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "completedOn" : {
-            "type" : "string",
-            "format" : "date"
-          },
-          "completedOdometerKm" : {
-            "type" : "number"
-          },
-          "maintenanceCycleApplied" : {
-            "type" : "integer",
-            "format" : "int32"
           }
         }
       },
@@ -11330,81 +11028,91 @@
           }
         }
       },
-      "PlanRequest" : {
-        "required" : [ "name" ],
+      "CompletePlan" : {
+        "required" : [ "cycle" ],
         "type" : "object",
         "properties" : {
-          "name" : {
-            "maxLength" : 80,
-            "minLength" : 0,
-            "type" : "string"
-          },
-          "intervalDays" : {
-            "maximum" : 3650,
+          "cycle" : {
             "type" : "integer",
             "format" : "int32"
-          },
-          "intervalKm" : {
-            "minimum" : 0.01,
-            "exclusiveMinimum" : false,
-            "type" : "number"
-          },
-          "lastServiceDate" : {
-            "type" : "string",
-            "format" : "date"
-          },
-          "lastServiceOdometerKm" : {
-            "minimum" : 0,
-            "exclusiveMinimum" : false,
-            "type" : "number"
           }
         }
       },
-      "Plan" : {
+      "FuelRequest" : {
+        "required" : [ "amount", "coordinateSystem", "fueledAt", "latitude", "longitude" ],
+        "type" : "object",
+        "properties" : {
+          "fueledAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "latitude" : {
+            "maximum" : 90,
+            "exclusiveMaximum" : false,
+            "minimum" : -90,
+            "exclusiveMinimum" : false,
+            "type" : "number"
+          },
+          "longitude" : {
+            "maximum" : 180,
+            "exclusiveMaximum" : false,
+            "minimum" : -180,
+            "exclusiveMinimum" : false,
+            "type" : "number"
+          },
+          "coordinateSystem" : {
+            "type" : "string",
+            "enum" : [ "WGS-84", "GCJ-02" ]
+          },
+          "amount" : {
+            "type" : "number"
+          },
+          "vehicleId" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }
+      },
+      "Fuel" : {
         "type" : "object",
         "properties" : {
           "id" : {
             "type" : "integer",
             "format" : "int64"
           },
+          "driverId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "driverName" : {
+            "type" : "string"
+          },
           "vehicleId" : {
             "type" : "integer",
             "format" : "int64"
           },
-          "name" : {
+          "plateNo" : {
             "type" : "string"
           },
-          "intervalDays" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "intervalKm" : {
-            "type" : "number"
-          },
-          "nextDate" : {
+          "fueledAt" : {
             "type" : "string",
-            "format" : "date"
+            "format" : "date-time"
           },
-          "nextOdometerKm" : {
+          "amount" : {
             "type" : "number"
           },
-          "cycle" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "lastServiceDate" : {
-            "type" : "string",
-            "format" : "date"
-          },
-          "lastServiceOdometerKm" : {
+          "latitude" : {
             "type" : "number"
           },
-          "enabled" : {
-            "type" : "boolean"
+          "longitude" : {
+            "type" : "number"
+          },
+          "coordinateSystem" : {
+            "type" : "string"
           }
         }
       },
-      "ResultPlan" : {
+      "ResultFuel" : {
         "type" : "object",
         "properties" : {
           "code" : {
@@ -11415,93 +11123,65 @@
             "type" : "string"
           },
           "data" : {
-            "$ref" : "#/components/schemas/Plan"
+            "$ref" : "#/components/schemas/Fuel"
           }
         }
       },
-      "RepairTransition" : {
-        "required" : [ "status" ],
+      "Certificate" : {
         "type" : "object",
         "properties" : {
-          "status" : {
-            "type" : "string",
-            "enum" : [ "REPORTED", "ASSIGNED", "IN_REPAIR", "DONE", "ACCEPTED", "SETTLED" ]
-          },
-          "assignee" : {
-            "maxLength" : 80,
-            "minLength" : 0,
-            "type" : "string"
-          },
-          "shop" : {
-            "maxLength" : 100,
-            "minLength" : 0,
-            "type" : "string"
-          },
-          "cost" : {
-            "minimum" : 0,
-            "exclusiveMinimum" : false,
-            "type" : "number"
-          },
-          "completedOn" : {
-            "type" : "string",
-            "format" : "date"
-          },
-          "completedOdometerKm" : {
-            "minimum" : 0,
-            "exclusiveMinimum" : false,
-            "type" : "number"
-          },
-          "applyMaintenance" : {
-            "type" : "boolean"
-          },
-          "expectedCycle" : {
-            "type" : "integer",
-            "format" : "int32"
-          }
-        }
-      },
-      "RepairRejection" : {
-        "required" : [ "reason" ],
-        "type" : "object",
-        "properties" : {
-          "reason" : {
-            "maxLength" : 300,
-            "minLength" : 0,
-            "type" : "string"
-          }
-        }
-      },
-      "ServiceCompletion" : {
-        "required" : [ "cycle" ],
-        "type" : "object",
-        "properties" : {
-          "cycle" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "date" : {
-            "type" : "string",
-            "format" : "date"
-          },
-          "odometerKm" : {
-            "minimum" : 0,
-            "exclusiveMinimum" : false,
-            "type" : "number"
-          }
-        }
-      },
-      "FuelVoid" : {
-        "required" : [ "expectedVersion", "reason" ],
-        "type" : "object",
-        "properties" : {
-          "expectedVersion" : {
+          "id" : {
             "type" : "integer",
             "format" : "int64"
           },
-          "reason" : {
-            "maxLength" : 300,
-            "minLength" : 0,
+          "subjectType" : {
+            "type" : "string",
+            "enum" : [ "VEHICLE", "DRIVER" ]
+          },
+          "subjectId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "certificateType" : {
+            "type" : "string",
+            "enum" : [ "DRIVER_LICENSE", "DRIVER_QUALIFICATION", "VEHICLE_LICENSE", "INSURANCE", "OPERATING_PERMIT" ]
+          },
+          "expiresOn" : {
+            "type" : "string",
+            "format" : "date"
+          },
+          "expired" : {
+            "type" : "boolean"
+          },
+          "images" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ImageRef"
+            }
+          }
+        }
+      },
+      "ImageRef" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }
+      },
+      "ResultCertificate" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
             "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/Certificate"
           }
         }
       },
@@ -12063,6 +11743,16 @@
           }
         }
       },
+      "ExpiryRequest" : {
+        "required" : [ "expiresOn" ],
+        "type" : "object",
+        "properties" : {
+          "expiresOn" : {
+            "type" : "string",
+            "format" : "date"
+          }
+        }
+      },
       "CameraSampleIntervalRequest" : {
         "required" : [ "configVersion", "sampleIntervalSeconds" ],
         "type" : "object",
@@ -12148,7 +11838,7 @@
           },
           "coordinateSystem" : {
             "type" : "string",
-            "enum" : [ "GCJ-02", "UNKNOWN" ]
+            "enum" : [ "WGS-84", "GCJ-02", "UNKNOWN" ]
           }
         }
       },
@@ -12209,7 +11899,7 @@
           "coordinateSystem" : {
             "type" : "string",
             "nullable" : true,
-            "enum" : [ "GCJ-02", "UNKNOWN", "MIXED", null ]
+            "enum" : [ "WGS-84", "GCJ-02", "UNKNOWN", "MIXED", null ]
           },
           "points" : {
             "type" : "array",
@@ -12373,7 +12063,7 @@
           "coordinateSystem" : {
             "type" : "string",
             "nullable" : true,
-            "enum" : [ "GCJ-02", "UNKNOWN", null ]
+            "enum" : [ "WGS-84", "GCJ-02", "UNKNOWN", null ]
           },
           "movementCheck" : {
             "$ref" : "#/components/schemas/StoppedMotionCheck"
@@ -13654,40 +13344,91 @@
           }
         }
       },
-      "ReminderFilter" : {
+      "Mileage" : {
         "type" : "object",
         "properties" : {
-          "fleetId" : {
+          "vehicleId" : {
             "type" : "integer",
             "format" : "int64"
           },
-          "sourceType" : {
-            "type" : "string",
-            "enum" : [ "CERTIFICATE", "MAINTENANCE" ]
+          "gpsTotalKm" : {
+            "type" : "number"
+          }
+        }
+      },
+      "ResultMileage" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
           },
-          "sourceId" : {
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/Mileage"
+          }
+        }
+      },
+      "PageResultRepair" : {
+        "type" : "object",
+        "properties" : {
+          "list" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Repair"
+            }
+          },
+          "total" : {
             "type" : "integer",
             "format" : "int64"
           },
-          "subjectType" : {
-            "type" : "string",
-            "enum" : [ "VEHICLE", "DRIVER" ]
+          "page" : {
+            "type" : "integer",
+            "format" : "int32"
           },
-          "subjectId" : {
+          "pageSize" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "ResultPageResultRepair" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PageResultRepair"
+          }
+        }
+      },
+      "PageResultReminder" : {
+        "type" : "object",
+        "properties" : {
+          "list" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Reminder"
+            }
+          },
+          "total" : {
             "type" : "integer",
             "format" : "int64"
           },
-          "stage" : {
-            "type" : "string",
-            "enum" : [ "DUE_SOON", "DUE", "EXPIRED" ]
+          "page" : {
+            "type" : "integer",
+            "format" : "int32"
           },
-          "createdFrom" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "createdTo" : {
-            "type" : "string",
-            "format" : "date-time"
+          "pageSize" : {
+            "type" : "integer",
+            "format" : "int32"
           }
         }
       },
@@ -13700,30 +13441,25 @@
           },
           "sourceType" : {
             "type" : "string",
-            "enum" : [ "CERTIFICATE", "MAINTENANCE" ]
+            "enum" : [ "MAINTENANCE", "CERTIFICATE" ]
           },
           "sourceId" : {
             "type" : "integer",
             "format" : "int64"
           },
-          "cycleKey" : {
+          "vehicleId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "driverId" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "driverName" : {
             "type" : "string"
           },
-          "stage" : {
-            "type" : "string",
-            "enum" : [ "DUE_SOON", "DUE", "EXPIRED" ]
-          },
-          "fleetId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "subjectType" : {
-            "type" : "string",
-            "enum" : [ "VEHICLE", "DRIVER" ]
-          },
-          "subjectId" : {
-            "type" : "integer",
-            "format" : "int64"
+          "plateNo" : {
+            "type" : "string"
           },
           "title" : {
             "type" : "string"
@@ -13732,16 +13468,13 @@
             "type" : "string",
             "format" : "date"
           },
-          "dueOdometerKm" : {
-            "type" : "number"
-          },
           "createdAt" : {
             "type" : "string",
             "format" : "date-time"
           }
         }
       },
-      "ResultListReminder" : {
+      "ResultPageResultReminder" : {
         "type" : "object",
         "properties" : {
           "code" : {
@@ -13752,28 +13485,7 @@
             "type" : "string"
           },
           "data" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/Reminder"
-            }
-          }
-        }
-      },
-      "ResultListRepair" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/Repair"
-            }
+            "$ref" : "#/components/schemas/PageResultReminder"
           }
         }
       },
@@ -13795,106 +13507,30 @@
           }
         }
       },
-      "Fuel" : {
+      "PageResultFuel" : {
         "type" : "object",
         "properties" : {
-          "id" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "vehicleId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "fueledAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "liters" : {
-            "type" : "number"
-          },
-          "unitPrice" : {
-            "type" : "number"
-          },
-          "amount" : {
-            "type" : "number"
-          },
-          "odometerKm" : {
-            "type" : "number"
-          },
-          "previousOdometerKm" : {
-            "type" : "number"
-          },
-          "litersPer100Km" : {
-            "type" : "number"
-          },
-          "fillStatus" : {
-            "type" : "string",
-            "enum" : [ "FULL", "PARTIAL", "UNKNOWN" ]
-          },
-          "version" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "voidedAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "calculationStatus" : {
-            "type" : "string",
-            "enum" : [ "VALID", "ODOMETER_INVALID", "NO_PREVIOUS", "PARTIAL", "UNKNOWN_FILL", "UNKNOWN_IN_INTERVAL", "VOIDED" ]
-          },
-          "intervalStart" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "intervalEnd" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "intervalLiters" : {
-            "type" : "number"
-          }
-        }
-      },
-      "FuelOverview" : {
-        "type" : "object",
-        "properties" : {
-          "vehicleId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "peerAverage" : {
-            "type" : "number"
-          },
-          "peerSamples" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "deviationThreshold" : {
-            "type" : "number"
-          },
-          "rows" : {
+          "list" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/components/schemas/FuelRow"
+              "$ref" : "#/components/schemas/Fuel"
             }
-          }
-        }
-      },
-      "FuelRow" : {
-        "type" : "object",
-        "properties" : {
-          "record" : {
-            "$ref" : "#/components/schemas/Fuel"
           },
-          "status" : {
-            "type" : "string",
-            "enum" : [ "NORMAL", "ABNORMAL", "INSUFFICIENT_PEERS", "ODOMETER_INVALID", "NO_PREVIOUS", "PARTIAL", "UNKNOWN_FILL", "UNKNOWN_IN_INTERVAL", "VOIDED" ]
+          "total" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "page" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "pageSize" : {
+            "type" : "integer",
+            "format" : "int32"
           }
         }
       },
-      "ResultFuelOverview" : {
+      "ResultPageResultFuel" : {
         "type" : "object",
         "properties" : {
           "code" : {
@@ -13905,123 +13541,7 @@
             "type" : "string"
           },
           "data" : {
-            "$ref" : "#/components/schemas/FuelOverview"
-          }
-        }
-      },
-      "RepairEvent" : {
-        "type" : "object",
-        "properties" : {
-          "id" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "repairId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "fromStatus" : {
-            "type" : "string",
-            "enum" : [ "REPORTED", "ASSIGNED", "IN_REPAIR", "DONE", "ACCEPTED", "SETTLED" ]
-          },
-          "toStatus" : {
-            "type" : "string",
-            "enum" : [ "REPORTED", "ASSIGNED", "IN_REPAIR", "DONE", "ACCEPTED", "SETTLED" ]
-          },
-          "reason" : {
-            "type" : "string"
-          },
-          "operatorId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "operatedAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "completedOn" : {
-            "type" : "string",
-            "format" : "date"
-          },
-          "completedOdometerKm" : {
-            "type" : "number"
-          },
-          "maintenanceCycleApplied" : {
-            "type" : "integer",
-            "format" : "int32"
-          }
-        }
-      },
-      "ResultListRepairEvent" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/RepairEvent"
-            }
-          }
-        }
-      },
-      "FuelRevision" : {
-        "type" : "object",
-        "properties" : {
-          "id" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "fuelId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "version" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "action" : {
-            "type" : "string"
-          },
-          "operatorId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "reason" : {
-            "type" : "string"
-          },
-          "beforeJson" : {
-            "type" : "string"
-          },
-          "afterJson" : {
-            "type" : "string"
-          },
-          "operatedAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "ResultListFuelRevision" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/FuelRevision"
-            }
+            "$ref" : "#/components/schemas/PageResultFuel"
           }
         }
       },

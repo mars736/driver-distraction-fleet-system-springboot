@@ -2,7 +2,14 @@
 
 ## 数据库升级
 
-已有第二批数据表的数据库执行 `src/main/resources/db/migrations/20261122_fleet_operations.sql`。新库运行完整 `schema.sql`。第三批新增十张运营表。已有运营表的数据库按顺序执行 `20261126_workforce_task_attendance.sql`、`20261126_fleet_care_certificates_fuel.sql`，以及 README 列出的后续迁移。已部署旧版排班功能的数据库在切换新版后端后，执行 `20261201_retire_shift_attendance.sql` 归档三张历史表。新库无需执行该归档脚本。接口使用现有 Bearer Token，业务时间统一为北京时间。列表默认第 1 页、每页 20 条，上限 100。
+已有第二批数据表的数据库执行 `src/main/resources/db/migrations/20261122_fleet_operations.sql`。新库运行完整 `schema.sql`。第三批新增十张运营表。已有运营表的数据库按顺序执行 `20261126_workforce_task_attendance.sql`、`20261126_fleet_care_certificates_fuel.sql`，以及 README 列出的后续迁移。升级车辆运维前停止旧版后端写入，再执行 `20261208_fleet_care.sql`。启用的保养计划保留间隔、周期和上次保养日期。迁移会检查旧版维修、加油、证照和提醒记录，发现需要单独处理的历史数据时停止。已部署旧版排班功能的数据库在切换新版后端后，执行 `20261201_retire_shift_attendance.sql` 归档三张历史表。新库无需执行该归档脚本。接口使用现有 Bearer Token，业务时间统一为北京时间。列表默认第 1 页、每页 20 条，上限 100。
+
+已有车辆运维表的数据库执行 `20261208_fleet_vehicle_archive_integrity.sql`，为司机、任务、请假、保养、维修和加油的档案引用补齐删除限制。
+
+## 删除档案与车辆转队
+
+- 管理员可通过 `DELETE /api/fleets/{id}`、`DELETE /api/vehicles/{id}` 删除空档案。有关联档案或业务历史时返回 HTTP 409，并说明关联类别。
+- 使用 `PUT /api/vehicles/{id}?expectedFleetId=原车队编号` 编辑车辆。要转队，将正文中的 `fleetId` 改为目标车队编号。目标车队须启用，车辆须无待执行或执行中的运输任务并已解绑司机。摄像头随车保留，原有业务记录仍使用各自记录的归属。
 
 ## 司机状态、请假与运输任务
 
@@ -48,46 +55,42 @@
 
 分配或换绑调用 `PATCH /api/drivers/{id}/vehicle?vehicleId=11`，需要启用且空闲的司机，且涉及的司机及车辆没有执行中的运输任务。省略 `vehicleId` 可解绑，执行中任务结束后才能解绑。工号与已有登录账号或工号冲突时返回 HTTP 409，`data.reason=EMPLOYEE_NO_CONFLICT`、`data.field=employeeNo`。其余档案业务异常沿用响应正文中的 `code`。
 
-## 保养维修和油耗
+## 车辆运维
 
-下表路径以 `/api/operations/fleet` 开头，限平台管理员。
+下表路径以 `/api/operations/fleet-care` 开头。
 
-| 方法和路径 | 用途 |
+| 方法和路径 | 角色与用途 |
 |---|---|
-| `GET /vehicles/{id}/odometer`、`PUT /vehicles/{id}/odometer` | 查询、录入最新里程表读数 |
-| `GET /vehicles/{id}/maintenance`、`POST /vehicles/{id}/maintenance` | 查询、新增周期保养计划 |
-| `POST /maintenance/{id}/complete` | 登记本周期保养完成并计算下次保养 |
-| `PATCH /maintenance/{id}/enabled?enabled=true` | 启停保养计划 |
-| `GET /vehicles/{id}/repairs`、`POST /vehicles/{id}/repairs` | 查看、新建维修单 |
-| `POST /repairs/{id}/transition` | 顺序流转维修单状态 |
-| `POST /repairs/{id}/acceptance-rejection`、`GET /repairs/{id}/history` | 验收退回、查看流转历史 |
-| `POST /vehicles/{id}/fuel`、`PUT /fuel/{id}` | 新增、修正加油记录 |
-| `POST /fuel/{id}/void`、`GET /fuel/{id}/revisions` | 作废加油记录、查看修正前后值 |
-| `GET /vehicles/{id}/fuel?start=2026-11-01&end=2026-12-01` | 分页查询油耗与同类车型基准 |
+| `GET /vehicles/{vehicleId}/mileage` | 管理员查询车辆 GPS 累计公里数 |
+| `GET /plans` | 管理员查询全部或按 `vehicleId` 筛选，司机查询当前绑定车辆 |
+| `PUT /plans/{vehicleId}` | 管理员创建或调整该车的保养计划。提交 `intervalDays`、`intervalKm` 中至少一项正数 |
+| `POST /plans/{vehicleId}/complete` | 当前绑定司机提交计划的 `cycle`，登记本周期完成 |
+| `GET /repairs` | 管理员查全部，司机查自己创建的报修。可按 `vehicleId` 和 `status` 筛选 |
+| `POST /repairs` | 当前绑定司机提交 `description` |
+| `POST /repairs/{id}/start` | 管理员将 `REPORTED` 改为 `IN_REPAIR` |
+| `POST /repairs/{id}/complete` | 原报修司机将 `IN_REPAIR` 改为 `COMPLETED`。司机换车后仍可完成 |
+| `GET /certificates` | 管理员传 `subjectType=VEHICLE\|DRIVER` 和 `subjectId`。司机默认查看本人和当前绑定车辆的证照 |
+| `POST /certificates/{subjectType}/{subjectId}/{certificateType}/images` | 管理员或证照所属司机提交到期日和全部新图片 |
+| `PATCH /certificates/{id}/expiry` | 管理员提交 `expiresOn` 更正到期日 |
+| `GET /certificate-images/{id}` | 管理员或有权访问所属证照的司机读取图片 |
+| `GET /fuel-records` | 管理员查全部，司机查本人记录。可按 `vehicleId`、`driverId`、`start`、`end` 筛选 |
+| `POST /fuel-records` | 当前绑定司机提交加油时间、金额和定位 |
+| `GET /reminders` | 管理员查看提醒历史，司机查看本人当前有效提醒。可按 `fleetId`、`sourceType` 筛选 |
 
-- 里程示例 `{"odometerKm":15500.5,"measuredAt":"2026-11-22T12:00:00"}`。以人工核对的里程表读数判断里程保养。里程和时间不可倒退。
-- 保养计划示例 `{"name":"例行保养","intervalDays":90,"intervalKm":5000,"lastServiceDate":"2026-11-20","lastServiceOdometerKm":10000}`。按日期、按里程可分别使用，任一已到期即提示。如果同时设置两类周期，完成时提交日期和里程。完成示例 `{"cycle":1,"date":"2026-11-22","odometerKm":15500.5}`。客户端提交刚查询到的 `cycle`，重复提交旧周期返回 409。
-- 新建维修单填写 `description`（维修项目或故障说明）。维修单依次使用 `REPORTED → ASSIGNED → IN_REPAIR → DONE → ACCEPTED → SETTLED`。派工时正文填写 `assignee`，维修厂填 `shop`，结算时填写 `cost`（免费填 0）。
-- 同车只允许一张未结算维修单。报修时可填写同车的 `maintenancePlanId`。
-  完工时可填 `completedOn` 和 `completedOdometerKm`。验收不通过提交 `reason`，
-  工单回到 `IN_REPAIR`，旧实绩和退回记录仍可在历史中查看。
-  验收通过后可用 `applyMaintenance: true` 和 `expectedCycle` 在结算事务中滚动关联保养计划。
-  选择更新时，计划须已启用，且原周期与数据库一致。已停用计划暂停生成提醒。
-- 加油示例 `{"fueledAt":"2026-11-22T11:00:00","liters":40.5,"unitPrice":7.25,"odometerKm":15400,"fillStatus":"FULL"}`。
-  `fillStatus` 为 `FULL`、`PARTIAL` 或 `UNKNOWN`，旧数据迁移为 `UNKNOWN`。
-  两笔已确认加满之间，累计上次加满之后到本次加满的油量，由本次记录的 `litersPer100Km` 展示正式油耗。
-  `intervalStart`、`intervalEnd` 和 `intervalLiters` 给出区间时间和累计油量，`previousOdometerKm`
-  和 `odometerKm` 给出两端读数。查询允许取开始日期之前的加满记录作起点。
-- `calculationStatus` 区分 `VALID`、`NO_PREVIOUS`、`PARTIAL`、`UNKNOWN_FILL`、
-  `UNKNOWN_IN_INTERVAL`、`ODOMETER_INVALID` 和 `VOIDED`。同车队同车型基准仅使用其他车辆
-  的有效加满区间。有效区间不足时返回 `INSUFFICIENT_PEERS`，该车的正式油耗仍可查看。
-  车型基准偏差和最少样本量仍使用 `operations.fuel.deviation` 与 `operations.fuel.min-peer-samples` 配置。
-- 修正与作废均提交当前记录的 `version` 作为 `expectedVersion`，以及非空 `reason`。
-  版本落后或记录已作废返回 409。查询时按最新有效记录重算。作废记录和变更历史保留，可在原时刻补录有效记录。
+计划初始基线使用当天日期和该车当前 GPS 累计里程。调整间隔沿用原基线。天数或公里数任一达到间隔即算到期。
+完成后按当前日期和 GPS 里程重置基线，`cycle` 加一。旧周期的重复提交返回 409。
+`POST /api/vehicle-telemetry` 的 `coordinateSystem` 支持 `WGS-84` 和 `GCJ-02`，省略时使用 `GCJ-02`。
+里程从升级后新接收的定位开始累计。同车、同司机、同坐标系的相邻点时间间隔最多 30 秒，推算速度最多 200 km/h。两点速度均未知时过滤 30 米以内的小幅漂移，两点速度均在 2 km/h 以内时按静止处理。
 
-## 证照和期限提醒
+加油请求示例 `{"fueledAt":"2026-12-08T11:00:00","latitude":24.48,"longitude":118.08,"coordinateSystem":"WGS-84","amount":200.50}`。
+查询日期格式为 `YYYY-MM-DD`，开始和结束日均包含整天。报修和加油记录均保留创建时的司机和车辆。提交时可附上页面显示的 `vehicleId`，页面打开后若车辆已换绑，服务端返回 404 并要求重新选择当前绑定。报修、加油和提醒列表使用 `data.list` 与 `data.total`。
 
-- 管理员用 `PUT /api/operations/certificates` 登记或续期，正文如 `{"subjectType":"VEHICLE","subjectId":11,"certificateType":"INSURANCE","expiresOn":"2026-12-20","expectedVersion":0}`。首次登记用 `expectedVersion: 0`。续期提交上一次读取的 `version`，成功后返回新版本并沿用证照 ID。旧版本返回 409。车辆证照支持 `INSPECTION`、`INSURANCE`、`OPERATING_PERMIT`，司机证照支持 `DRIVER_LICENSE`、`DRIVER_QUALIFICATION`。
-- 查询指定主体证照用 `GET /api/operations/certificates?subjectType=VEHICLE&subjectId=11`。管理员用 `GET /api/operations/reminders?fleetId=1&sourceType=CERTIFICATE` 补查提醒，`sourceType` 可省略或设为 `MAINTENANCE`。另可按 `sourceId`、`subjectType`、`subjectId`、`stage` 和 `createdFrom`、`createdTo` 筛选。生成时间用北京时间，结束时间排他。
-- 默认每天北京时间 09:00 扫描。证照提前 30 天提醒，今天到期为 `DUE`，早于今天为 `EXPIRED`，即将到期为 `DUE_SOON`。旧提醒保留当时的阶段。保养提前 7 天或 500 km 提醒，到达目标日期或里程后进入到期阶段。相同到期日或保养周期的同阶段只生成一次，续期和保养完成后可产生新提醒。调试时可在本地配置 `operations.reminders.cron` 为 `*/10 * * * * *`，每 10 秒扫描一次。
-- 新提醒提交后，在管理员的 `GET /api/alerts/stream` 连接收到 `event: operations-reminder`，包含提醒 ID、来源类型、主体和阶段。客户端用提醒列表读取完整日期或目标里程。所有运营写操作由统一操作日志记录。
+### 证照和提醒
+
+车辆证照类型为 `VEHICLE_LICENSE`（行驶证）、`INSURANCE`（交强险）、`OPERATING_PERMIT`（道路运输证），司机证照类型为 `DRIVER_LICENSE`（驾驶证）和 `DRIVER_QUALIFICATION`（从业资格证）。
+证照图片按 `multipart/form-data` 提交，日期字段为 `expiresOn`，图片字段为 `image1` 至 `image10`。
+一次可上传 1 至 10 张 JPEG 或 PNG，每张最多 5 MiB、3200 万像素，成功后整组替换当前图片。读取图片需要 Bearer JWT。证照在到期日当天仍有效。
+
+提醒默认每分钟扫描。证照从到期前 30 天提醒至到期日当天，保养到期后提醒。车载证照和保养发送给当前绑定司机，司机证照发给证照本人。
+同一司机每个保养周期或证照到期日最多收到一条提醒。司机解绑、证照过期或续期、保养完成后，对应旧提醒从司机列表隐藏。
+管理员仍可查询历史并通过 `GET /api/alerts/stream` 接收新提醒的 `operations-reminder` 事件。

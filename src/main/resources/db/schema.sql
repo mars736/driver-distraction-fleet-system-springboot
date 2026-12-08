@@ -59,6 +59,8 @@ CREATE TABLE IF NOT EXISTS vehicle (
     remark VARCHAR(255) NULL COMMENT '备注',
     create_time DATETIME DEFAULT CURRENT_TIMESTAMP,
     update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    gps_total_km DECIMAL(20,9) NOT NULL DEFAULT 0,
+    gps_last_telemetry_id BIGINT NULL,
     UNIQUE KEY uk_plate_no (plate_no),
     KEY idx_fleet_id (fleet_id)
 ) COMMENT '车辆';
@@ -431,86 +433,47 @@ CREATE TABLE IF NOT EXISTS transport_task (
     KEY idx_transport_vehicle_interval (vehicle_id, status, starts_at, ends_at)
 ) COMMENT '运输任务和出发完成报到';
 
-CREATE TABLE IF NOT EXISTS vehicle_odometer (
-    vehicle_id BIGINT PRIMARY KEY,
-    odometer_km DECIMAL(12,2) NOT NULL,
-    measured_at DATETIME(3) NOT NULL
-) COMMENT '车辆人工核对里程表读数';
-
 CREATE TABLE IF NOT EXISTS vehicle_maintenance_plan (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     vehicle_id BIGINT NOT NULL,
-    name VARCHAR(80) NOT NULL,
     interval_days INT NULL,
-    interval_km DECIMAL(12,2) NULL,
-    next_date DATE NULL,
-    next_odometer_km DECIMAL(12,2) NULL,
+    interval_km DECIMAL(18,6) NULL,
     cycle INT NOT NULL DEFAULT 1,
-    last_service_date DATE NULL,
-    last_service_odometer_km DECIMAL(12,2) NULL,
-    enabled TINYINT(1) NOT NULL DEFAULT 1,
-    KEY idx_maintenance_vehicle (vehicle_id, id)
+    baseline_on DATE NOT NULL,
+    baseline_km DECIMAL(20,9) NOT NULL,
+    UNIQUE KEY uk_maintenance_vehicle (vehicle_id),
+    CONSTRAINT chk_maintenance_intervals CHECK (
+        (interval_days IS NOT NULL OR interval_km IS NOT NULL)
+        AND (interval_days IS NULL OR interval_days > 0)
+        AND (interval_km IS NULL OR interval_km > 0)
+    )
 ) COMMENT '车辆周期保养计划';
 
 CREATE TABLE IF NOT EXISTS vehicle_repair (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     vehicle_id BIGINT NOT NULL,
+    driver_id BIGINT NOT NULL,
     description VARCHAR(500) NOT NULL,
     status VARCHAR(16) NOT NULL,
-    assignee VARCHAR(80) NULL,
-    repair_shop VARCHAR(100) NULL,
-    cost DECIMAL(12,2) NULL,
-    created_by BIGINT NOT NULL,
     created_at DATETIME(3) NOT NULL,
     updated_at DATETIME(3) NOT NULL,
-    maintenance_plan_id BIGINT NULL,
-    completed_on DATE NULL,
-    completed_odometer_km DECIMAL(12,2) NULL,
-    maintenance_cycle_applied INT NULL,
-    KEY idx_repair_vehicle (vehicle_id, id)
-) COMMENT '车辆维修工单与费用';
+    KEY idx_repair_vehicle (vehicle_id, id),
+    KEY idx_repair_driver (driver_id, id)
+) COMMENT '司机报修和维修处理记录';
 
 CREATE TABLE IF NOT EXISTS fuel_record (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     vehicle_id BIGINT NOT NULL,
-    fueled_at DATETIME(3) NOT NULL,
-    liters DECIMAL(9,2) NOT NULL,
-    unit_price DECIMAL(8,3) NOT NULL,
-    amount DECIMAL(12,2) NOT NULL,
-    odometer_km DECIMAL(12,2) NOT NULL,
-    fill_status VARCHAR(8) NOT NULL DEFAULT 'UNKNOWN',
-    version BIGINT NOT NULL DEFAULT 1,
-    voided_at DATETIME(3) NULL,
-    active_marker TINYINT GENERATED ALWAYS AS (IF(voided_at IS NULL,1,NULL)) STORED,
-    UNIQUE KEY uk_vehicle_active_fuel_time (vehicle_id, fueled_at, active_marker)
-) COMMENT '加油记录与里程表读数';
-
-CREATE TABLE IF NOT EXISTS vehicle_repair_event (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    repair_id BIGINT NOT NULL,
-    from_status VARCHAR(16) NULL,
-    to_status VARCHAR(16) NOT NULL,
-    reason VARCHAR(300) NULL,
-    operator_id BIGINT NOT NULL,
-    operated_at DATETIME(3) NOT NULL,
-    completed_on DATE NULL,
-    completed_odometer_km DECIMAL(12,2) NULL,
-    maintenance_cycle_applied INT NULL,
-    KEY idx_repair_event (repair_id,id)
-) COMMENT '维修工单状态与实绩历史';
-
-CREATE TABLE IF NOT EXISTS fuel_record_revision (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    fuel_id BIGINT NOT NULL,
-    version BIGINT NOT NULL,
-    action VARCHAR(12) NOT NULL,
-    operator_id BIGINT NOT NULL,
-    reason VARCHAR(300) NOT NULL,
-    before_json JSON NOT NULL,
-    after_json JSON NOT NULL,
-    operated_at DATETIME(3) NOT NULL,
-    UNIQUE KEY uk_fuel_revision (fuel_id,version)
-) COMMENT '加油修正和作废记录';
+    driver_id BIGINT NOT NULL,
+    fueled_at DATETIME(6) NOT NULL,
+    amount DECIMAL(18,6) NOT NULL,
+    latitude DECIMAL(12,9) NOT NULL,
+    longitude DECIMAL(12,9) NOT NULL,
+    coordinate_system VARCHAR(8) NOT NULL,
+    KEY idx_fuel_at (fueled_at, id),
+    KEY idx_fuel_vehicle_at (vehicle_id, fueled_at, id),
+    KEY idx_fuel_driver_at (driver_id, fueled_at, id)
+) COMMENT '司机加油记录';
 
 CREATE TABLE IF NOT EXISTS operation_certificate (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -519,27 +482,35 @@ CREATE TABLE IF NOT EXISTS operation_certificate (
     certificate_type VARCHAR(24) NOT NULL,
     expires_on DATE NOT NULL,
     updated_at DATETIME(3) NOT NULL,
-    version BIGINT NOT NULL DEFAULT 1,
     UNIQUE KEY uk_operations_certificate (subject_type, subject_id, certificate_type),
     KEY idx_operations_certificate_due (expires_on, id)
 ) COMMENT '车辆和司机证照';
+
+CREATE TABLE IF NOT EXISTS operation_certificate_image (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    certificate_id BIGINT NOT NULL,
+    content_type VARCHAR(16) NOT NULL,
+    image_bytes MEDIUMBLOB NOT NULL,
+    KEY idx_certificate_image (certificate_id, id),
+    CONSTRAINT fk_certificate_image_certificate FOREIGN KEY (certificate_id)
+        REFERENCES operation_certificate (id) ON DELETE CASCADE
+) COMMENT '当前证照图片';
 
 CREATE TABLE IF NOT EXISTS operation_reminder (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     source_type VARCHAR(16) NOT NULL,
     source_id BIGINT NOT NULL,
     cycle_key VARCHAR(32) NOT NULL,
-    stage VARCHAR(12) NOT NULL,
-    fleet_id BIGINT NOT NULL,
-    subject_type VARCHAR(8) NOT NULL,
-    subject_id BIGINT NOT NULL,
+    fleet_id BIGINT NULL,
+    vehicle_id BIGINT NULL,
+    driver_id BIGINT NOT NULL,
     title VARCHAR(120) NOT NULL,
     due_date DATE NULL,
-    due_odometer_km DECIMAL(12,2) NULL,
     created_at DATETIME(3) NOT NULL,
-    UNIQUE KEY uk_operation_reminder (source_type, source_id, cycle_key, stage),
-    KEY idx_operations_reminder_fleet (fleet_id, id)
-) COMMENT '证照与保养到期提醒历史';
+    UNIQUE KEY uk_operation_reminder (source_type, source_id, cycle_key, driver_id),
+    KEY idx_operations_reminder_fleet (fleet_id, id),
+    KEY idx_operations_reminder_driver (driver_id, id)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci COMMENT '发送给司机的证照与保养提醒历史';
 
 CREATE TABLE IF NOT EXISTS violation_work_order (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -596,6 +567,27 @@ ALTER TABLE sys_user
 
 ALTER TABLE camera
     ADD CONSTRAINT fk_camera_vehicle FOREIGN KEY (vehicle_id) REFERENCES vehicle(id) ON DELETE RESTRICT;
+
+ALTER TABLE sys_user
+    ADD CONSTRAINT fk_sys_user_fleet FOREIGN KEY (fleet_id) REFERENCES fleet(id) ON DELETE RESTRICT;
+
+ALTER TABLE transport_task
+    ADD CONSTRAINT fk_transport_task_fleet FOREIGN KEY (fleet_id) REFERENCES fleet(id) ON DELETE RESTRICT;
+
+ALTER TABLE transport_task
+    ADD CONSTRAINT fk_transport_task_vehicle FOREIGN KEY (vehicle_id) REFERENCES vehicle(id) ON DELETE RESTRICT;
+
+ALTER TABLE driver_leave
+    ADD CONSTRAINT fk_driver_leave_fleet FOREIGN KEY (fleet_id) REFERENCES fleet(id) ON DELETE RESTRICT;
+
+ALTER TABLE vehicle_maintenance_plan
+    ADD CONSTRAINT fk_maintenance_plan_vehicle FOREIGN KEY (vehicle_id) REFERENCES vehicle(id) ON DELETE RESTRICT;
+
+ALTER TABLE vehicle_repair
+    ADD CONSTRAINT fk_vehicle_repair_vehicle FOREIGN KEY (vehicle_id) REFERENCES vehicle(id) ON DELETE RESTRICT;
+
+ALTER TABLE fuel_record
+    ADD CONSTRAINT fk_fuel_record_vehicle FOREIGN KEY (vehicle_id) REFERENCES vehicle(id) ON DELETE RESTRICT;
 
 CREATE TABLE IF NOT EXISTS alert_video_evidence (
     alert_id BIGINT PRIMARY KEY,

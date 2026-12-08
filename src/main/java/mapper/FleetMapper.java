@@ -38,5 +38,7 @@ public interface FleetMapper {
 
     int deleteById(Long id);
 
+    List<String> archiveReferences(long id);
+
     int countByFleetNo(@Param("fleetNo") String fleetNo, @Param("excludeId") Long excludeId);
 }

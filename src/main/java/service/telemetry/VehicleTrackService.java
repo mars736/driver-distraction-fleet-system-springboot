@@ -3,7 +3,6 @@ package service.telemetry;
 import common.constant.CommonConstant;
 import common.exception.BusinessException;
 import common.security.UserContext;
-import common.util.GeoDistance;
 import lombok.RequiredArgsConstructor;
 import mapper.VehicleMapper;
 import mapper.VehicleTelemetryMapper;
@@ -20,8 +19,6 @@ import java.util.ArrayList;
 public class VehicleTrackService {
     private static final int MAX_POINTS = 20_000;
     private static final long MAX_RANGE_MS = 86_400_000;
-    private static final long MAX_GAP_MS = 30_000;
-    private static final double MAX_IMPLIED_SPEED_KMH = 200;
 
     private final VehicleMapper vehicles;
     private final VehicleTelemetryMapper telemetry;
@@ -52,7 +49,7 @@ public class VehicleTrackService {
         VehiclePosition previous = null;
         for (int i = 0; i < positions.size(); i++) {
             VehiclePosition current = positions.get(i);
-            double leg = previous == null ? -1 : legDistance(previous, current);
+            double leg = TelemetryDistance.legKm(previous, current);
             if (leg < 0) { segment++; leg = 0; }
             distanceKm += leg;
             if (i >= from && i < to) {
@@ -67,10 +64,4 @@ public class VehicleTrackService {
                 watermark, system, points);
     }
 
-    private static double legDistance(VehiclePosition from, VehiclePosition to) {
-        long millis = to.sampledAt() - from.sampledAt();
-        if (!from.driverId().equals(to.driverId()) || !from.coordinateSystem().equals(to.coordinateSystem()) || millis <= 0 || millis > MAX_GAP_MS) { return -1; }
-        double distance = GeoDistance.kilometers(from.latitude(), from.longitude(), to.latitude(), to.longitude());
-        return distance * 3_600_000 / millis <= MAX_IMPLIED_SPEED_KMH ? distance : -1;
-    }
 }

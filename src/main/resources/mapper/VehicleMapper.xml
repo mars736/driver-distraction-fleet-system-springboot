@@ -56,6 +56,54 @@
         UPDATE vehicle SET monitor_enabled = #{monitorEnabled} WHERE id = #{id}
     </update>
 
+    <sql id="boundDriverExists">
+        EXISTS(SELECT 1 FROM sys_user WHERE vehicle_id=#{id})
+    </sql>
+
+    <select id="hasBoundDriver" resultType="boolean">
+        SELECT <include refid="boundDriverExists"/>
+    </select>
+
+    <select id="hasActiveTransportTask" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM transport_task WHERE vehicle_id=#{id} AND status IN ('PENDING','RUNNING'))
+    </select>
+
+    <select id="archiveReferences" resultType="string">
+        SELECT '绑定司机' WHERE <include refid="boundDriverExists"/>
+        UNION ALL
+        SELECT '摄像头' WHERE EXISTS(SELECT 1 FROM camera WHERE vehicle_id=#{id})
+        UNION ALL
+        SELECT '运输任务' WHERE EXISTS(SELECT 1 FROM transport_task WHERE vehicle_id=#{id})
+        UNION ALL
+        SELECT '安全识别与告警记录'
+        WHERE EXISTS(SELECT 1 FROM recognition_record WHERE vehicle_id=#{id})
+           OR EXISTS(SELECT 1 FROM alert_record WHERE vehicle_id=#{id})
+           OR EXISTS(SELECT 1 FROM alert_appeal WHERE vehicle_id=#{id})
+           OR EXISTS(SELECT 1 FROM alert_vehicle_state WHERE vehicle_id=#{id})
+        UNION ALL
+        SELECT '安全归档记录' WHERE EXISTS(SELECT 1 FROM alert_archive_outbox WHERE vehicle_id=#{id})
+        UNION ALL
+        SELECT '定位里程与行驶记录'
+        WHERE EXISTS(SELECT 1 FROM vehicle_telemetry WHERE vehicle_id=#{id})
+           OR EXISTS(SELECT 1 FROM vehicle WHERE id=#{id} AND (gps_last_telemetry_id IS NOT NULL OR gps_total_km &gt; 0))
+           OR EXISTS(SELECT 1 FROM vehicle_task_offline_notice WHERE vehicle_id=#{id})
+           OR EXISTS(SELECT 1 FROM vehicle_offline_notice WHERE vehicle_id=#{id})
+           OR EXISTS(SELECT 1 FROM vehicle_stopped_motion_check WHERE vehicle_id=#{id})
+           OR EXISTS(SELECT 1 FROM vehicle_stopped_motion_state WHERE vehicle_id=#{id})
+        UNION ALL
+        SELECT '保养计划' WHERE EXISTS(SELECT 1 FROM vehicle_maintenance_plan WHERE vehicle_id=#{id})
+        UNION ALL
+        SELECT '报修记录' WHERE EXISTS(SELECT 1 FROM vehicle_repair WHERE vehicle_id=#{id})
+        UNION ALL
+        SELECT '车辆证照' WHERE EXISTS(
+            SELECT 1 FROM operation_certificate WHERE subject_type='VEHICLE' AND subject_id=#{id}
+        )
+        UNION ALL
+        SELECT '加油记录' WHERE EXISTS(SELECT 1 FROM fuel_record WHERE vehicle_id=#{id})
+        UNION ALL
+        SELECT '车辆运维提醒记录' WHERE EXISTS(SELECT 1 FROM operation_reminder WHERE vehicle_id=#{id})
+    </select>
+
     <delete id="deleteById">
         DELETE FROM vehicle WHERE id = #{id}
     </delete>

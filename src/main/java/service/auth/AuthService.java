@@ -114,7 +114,7 @@ public class AuthService {
         }
         Long userId = Long.valueOf(claims.getSubject());
         Integer tokenVersion = claims.get("tokenVersion", Integer.class);
-        User user = userMapper.selectById(userId);
+        User user = records.lockUser(userId);
         if (user == null || !Boolean.TRUE.equals(user.getEnabled())
                 || !user.getTokenVersion().equals(tokenVersion)) {
             throw new BusinessException(401, "token 已失效");
@@ -127,7 +127,7 @@ public class AuthService {
     /** 修改密码：改完把 tokenVersion +1，旧 token 立即失效 */
     @Transactional
     public void changePassword(Long userId, ChangePasswordRequest req) {//userId是controller从上下文获取的
-        User user = userMapper.selectById(userId);
+        User user = records.lockUser(userId);
         if (user == null) {
             throw new BusinessException(404, "用户不存在");
         }
@@ -190,7 +190,7 @@ public class AuthService {
     /** 退出登录：tokenVersion +1，让该用户所有已签发的 token 立即失效（全局退出） */
     @Transactional
     public void logout(Long userId) {
-        User user = userMapper.selectById(userId);//userId:刚刚controller从上下文获取的userId
+        User user = records.lockUser(userId);
         if (user == null) {
             throw new BusinessException(404, "用户不存在");
         }

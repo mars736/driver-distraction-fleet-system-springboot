@@ -49,9 +49,16 @@ public class VehicleController {
     }
 
     @PutMapping("/{id}")
-    public Result<Vehicle> update(@PathVariable Long id, @Valid @RequestBody Vehicle vehicle) {
+    public ResponseEntity<Result<Vehicle>> update(@PathVariable Long id, @Valid @RequestBody Vehicle vehicle,
+                                                   @RequestParam(required = false) Long expectedFleetId) {
         vehicle.setId(id);
-        return Result.success(vehicleService.update(vehicle));
+        try {
+            return ResponseEntity.ok(Result.success(vehicleService.update(vehicle, expectedFleetId)));
+        } catch (BusinessException exception) {
+            if (exception.getCode() != 404 && exception.getCode() != 409) { throw exception; }
+            return ResponseEntity.status(exception.getCode())
+                    .body(Result.error(exception.getCode(), exception.getMessage()));
+        }
     }
 
     @PatchMapping("/{id}/monitor-enabled")
@@ -61,8 +68,13 @@ public class VehicleController {
     }
 
     @DeleteMapping("/{id}")
-    public Result<Void> delete(@PathVariable Long id) {
-        vehicleService.delete(id);
-        return Result.success();
+    public ResponseEntity<Result<Void>> delete(@PathVariable Long id) {
+        try {
+            vehicleService.delete(id);
+            return ResponseEntity.ok(Result.success());
+        } catch (BusinessException exception) {
+            return ResponseEntity.status(exception.getCode())
+                    .body(Result.error(exception.getCode(), exception.getMessage()));
+        }
     }
 }
