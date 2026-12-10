@@ -56,14 +56,6 @@
         </where>
         ORDER BY w.id DESC LIMIT #{size} OFFSET #{offset}
     </select>
-    <select id="legacyRevocationNote" resultType="dto.operations.ViolationDispatch$LegacyRevocationNote">
-        SELECT work_order_id,work_done,resolution,recorded_by,recorded_at
-        FROM work_order_legacy_revocation_note WHERE work_order_id=#{id}
-    </select>
-    <insert id="insertLegacyRevocationNote">
-        INSERT INTO work_order_legacy_revocation_note(work_order_id,work_done,resolution,recorded_by,recorded_at)
-        VALUES(#{workOrderId},#{workDone},#{resolution},#{recordedBy},#{recordedAt})
-    </insert>
     <select id="operators" resultType="dto.operations.ViolationDispatch$Operator">
         SELECT u.id,u.name,p.latitude,p.longitude,p.reported_at,COALESCE(w.active_orders,0)
         FROM sys_user u LEFT JOIN dispatch_operator_location p ON p.user_id=u.id

@@ -63,6 +63,15 @@ public class KeyFrameStore {
         });
     }
 
+    public Path findReadable(String relative) throws IOException {
+        if (relative == null || relative.isBlank()) { return null; }
+        Path candidate = root.resolve(relative).normalize();
+        if (!candidate.startsWith(root.resolve("alerts")) || !Files.exists(candidate)) { return null; }
+        Path actual = candidate.toRealPath();
+        return actual.startsWith(root.toRealPath().resolve("alerts")) && Files.isRegularFile(actual)
+                && Files.isReadable(actual) ? actual : null;
+    }
+
     public void delete(String relative) {
         if (relative == null) { return; }
         Path target = root.resolve(relative).normalize();

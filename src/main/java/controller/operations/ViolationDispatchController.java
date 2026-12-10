@@ -63,12 +63,6 @@ public class ViolationDispatchController {
         return Result.success(service.wrapUpRevocation(id, input));
     }
 
-    @PostMapping("/orders/{id}/legacy-revocation-note")
-    public Result<LegacyRevocationNote> recordLegacyRevocation(@PathVariable long id,
-                                                              @Valid @RequestBody RevocationWrapup input) {
-        return Result.success(service.recordLegacyRevocation(id, input));
-    }
-
     @GetMapping("/orders/{id}/personnel-recommendation")
     public Result<Recommendation> recommendation(@PathVariable long id) { return Result.success(service.recommendation(id)); }
 

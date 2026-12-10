@@ -12,12 +12,11 @@ Spring Boot 3.5.3 / Java 21 / MyBatis / MySQL。当前提供认证、车队、�
    USE driver_fleet;
    ```
 
-   新库执行 `src/main/resources/db/schema.sql`，创建四十八张业务表。已有申诉模块的数据库按顺序执行以下迁移。更旧的数据库先执行告警复核及申诉迁移。应用启动时不会自动执行这些脚本。
+   新库执行 `src/main/resources/db/schema.sql`，创建当前版本的业务表。已有申诉模块的数据库按顺序执行以下迁移。更旧的数据库先执行告警复核及申诉迁移。应用启动时不会自动执行这些脚本。
 
    - `src/main/resources/db/migrations/20261119_vehicle_telemetry.sql`
    - `src/main/resources/db/migrations/20261120_alert_key_frame_timeline.sql`
    - `src/main/resources/db/migrations/20261120_dashboard_indexes.sql`
-   - `src/main/resources/db/migrations/20261121_vehicle_offline_notice.sql`
    - `src/main/resources/db/migrations/20261122_operation_log.sql`
    - `src/main/resources/db/migrations/20261122_sms_delivery.sql`
    - `src/main/resources/db/migrations/20261122_report_jobs.sql`
@@ -27,7 +26,6 @@ Spring Boot 3.5.3 / Java 21 / MyBatis / MySQL。当前提供认证、车队、�
    - `src/main/resources/db/migrations/20261123_violation_dispatch.sql`
    - `src/main/resources/db/migrations/20261126_vehicle_live_monitoring.sql`
    - `src/main/resources/db/migrations/20261126_alert_appeal_workflow.sql`
-   - `src/main/resources/db/migrations/20261126_review_work_order.sql`
    - `src/main/resources/db/migrations/20261126_dashboard_report_notifications.sql`
    - `src/main/resources/db/migrations/20261126_workforce_task_attendance.sql`
    - `src/main/resources/db/migrations/20261126_fleet_care_certificates_fuel.sql`
@@ -37,9 +35,16 @@ Spring Boot 3.5.3 / Java 21 / MyBatis / MySQL。当前提供认证、车队、�
    - `src/main/resources/db/migrations/20261128_alert_hdfs_archive.sql`
    - `src/main/resources/db/migrations/20261128_alert_video_evidence.sql`
    - `src/main/resources/db/migrations/20261128_driver_safety_rating.sql`
-   - `src/main/resources/db/migrations/20261128_transport_dispatch_rating.sql`
    - `src/main/resources/db/migrations/20261128_dify_agent.sql`（启用 Dify 管理助手时）
    - `src/main/resources/db/migrations/20261128_cross_fleet_dispatch.sql`
+   - `src/main/resources/db/migrations/20261201_alert_hdfs_layout_and_live_rating.sql`（包含档案删除校验需要的归档表）
+   - `src/main/resources/db/migrations/20261202_hdfs_archive_owner.sql`
+   - `src/main/resources/db/migrations/20261203_hdfs_rating_publication.sql`
+   - `src/main/resources/db/migrations/20261208_fleet_care.sql`（从旧版车辆运维升级时执行，先停止旧版后端写入）
+   - `src/main/resources/db/migrations/20261208_fleet_vehicle_archive_integrity.sql`（在车辆运维表升级后执行，补齐档案删除限制）
+   - `src/main/resources/db/migrations/20261209_safe_driving_rewards.sql`（在长期评级发布迁移后执行，启用按实际运输任务计安全驾驶日）
+   - `src/main/resources/db/migrations/20261210_alert_rule_config.sql`
+   - `src/main/resources/db/migrations/20261210_retire_unused_business_schema.sql`（停用旧版服务后，最后清理旧业务表及旧评级字段）
 
    执行运输订单迁移前，旧库可用以下查询找出缺少关联档案的数据。若有结果，先核对并修复归属，再执行迁移。
 
@@ -68,7 +73,7 @@ Spring Boot 3.5.3 / Java 21 / MyBatis / MySQL。当前提供认证、车队、�
 - 推理服务不在本仓库。默认调用 `http://127.0.0.1:8000/predict`，可通过 `infer.fastapi-url` 修改。
 - 摄像头配置接口 `/api/cameras` 及其子路径的所有读写操作均要求 `PLATFORM_ADMIN`。
 - 车辆监控与摄像头启用共同控制抽帧。批准来源、配置及采集状态见[摄像头配置与采集联调](docs/camera-monitoring.md)。操作日志和短信验收见[监控与告警联调](docs/monitoring-delivery.md)。
-- 没有启用摄像头时，日志显示“0 路摄像头”属于正常情况。推理结果已接入异步告警判定，有效车速来自司机 App，短信默认走模拟通道，可配置阿里云真实通道。
+- 没有启用摄像头时，日志显示“0 路摄像头”属于正常情况。推理结果已接入异步告警判定，有效车速来自司机 App。短信默认停用，配置阿里云后发送真实短信。
 
 司机用 `POST /api/vehicle-telemetry` 上报绑定车辆的定位和速度。后端在识别帧的采集时间查找该司机的近期样本，详情见 [定位上报与联调](docs/vehicle-telemetry.md)。
 
@@ -91,7 +96,7 @@ Spring Boot 3.5.3 / Java 21 / MyBatis / MySQL。当前提供认证、车队、�
 管理员和司机工作台提供只读统计接口。数据口径、角色和接入路径见 [工作台基础统计](docs/dashboard-statistics.md)。
 告警时间线提供 `GET /api/alerts/{id}/key-frames`，按顺序返回可用的前一帧、触发帧和后一帧。权限及前端接入方式见 [告警关键帧时间线](docs/alert-key-frame-timeline.md)。
 
-车队运营提供排班打卡、请假审批、运输任务、维保油耗和证照提醒。接口与移库步骤见 [车队运营联调](docs/fleet-operations.md)。
+车队运营提供司机空闲状态、请假审批、运输任务、车辆保养、维修、加油记录、证照和到期提醒。接口与移库步骤见 [车队运营联调](docs/fleet-operations.md)。
 
 管理员可先登记运输订单与两端地址，再从同车队候选司机中确认派发。司机使用现有任务接口报到，详情返回订单地址。参见 [运输订单与派单联调](docs/transport-orders.md)。
 
@@ -99,7 +104,7 @@ Spring Boot 3.5.3 / Java 21 / MyBatis / MySQL。当前提供认证、车队、�
 
 告警元数据可通过事务归档队列同步到 HDFS，见 [告警 HDFS 归档联调](docs/alert-hdfs-archive.md)。管理员可在告警申诉中查看归档视频，见 [告警视频证据联调](docs/alert-video-evidence.md)。
 
-司机档案支持显示 Hadoop 每周计算的长期安全评级，详见 [长期安全评级部署与联调](docs/driver-safety-rating.md)。
+司机档案支持显示 Hadoop 计算的长期安全评级，司机端可查看本人的安全驾驶奖励。详见 [长期安全评级部署与联调](docs/driver-safety-rating.md)。
 
 ## 接口文档
 

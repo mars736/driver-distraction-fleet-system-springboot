@@ -7,7 +7,6 @@ import controller.telemetry.VehicleTelemetryController;
 import controller.telemetry.VehicleLiveStatusController;
 import controller.audit.OperationLogController;
 import controller.operations.FleetCareController;
-import controller.operations.OperationsReminderController;
 import controller.operations.TransportOrderController;
 import controller.operations.WorkforceController;
 import controller.operations.ViolationDispatchController;
@@ -30,10 +29,10 @@ import java.io.IOException;
 /** 为业务接口保留实际 HTTP 状态码和统一错误正文。 */
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice(assignableTypes = {AlertQueryController.class, AlertReviewController.class,
-        AppealController.class, AlertLiveController.class, AlertReportController.class,
+        AppealController.class, AlertLiveController.class, AlertReportController.class, AlertRuleConfigurationController.class,
         DriverScoreController.class, VehicleTelemetryController.class, VehicleLiveStatusController.class,
         OperationLogController.class, WorkforceController.class, FleetCareController.class,
-        OperationsReminderController.class, ViolationDispatchController.class, CameraController.class,
+        ViolationDispatchController.class, CameraController.class,
         TransportOrderController.class})
 @Slf4j
 public class AlertApiExceptionHandler {

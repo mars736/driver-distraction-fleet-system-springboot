@@ -5,18 +5,16 @@ import common.exception.BusinessException;
 import common.response.PageResult;
 import common.security.UserContext;
 import entity.Fleet;
-import entity.User;
 import entity.Vehicle;
 import lombok.RequiredArgsConstructor;
 import service.audit.OperationAction;
 import service.audit.OperationLogService;
 import lombok.extern.slf4j.Slf4j;
-import mapper.CameraMapper;
 import mapper.FleetMapper;
 import mapper.OperationsRecordMapper;
-import mapper.UserMapper;
 import mapper.VehicleMapper;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +22,7 @@ import service.camera.CameraCaptureCoordinator.VehicleChanged;
 import service.camera.CameraDriverBinding;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 车辆档案业务。
@@ -35,8 +34,6 @@ public class VehicleService {
 
     private final VehicleMapper vehicleMapper;
     private final FleetMapper fleetMapper;
-    private final UserMapper userMapper;
-    private final CameraMapper cameraMapper;
     private final OperationLogService audit;
     private final ApplicationEventPublisher events;
     private final CameraDriverBinding cameraBindings;
@@ -94,28 +91,39 @@ public class VehicleService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Vehicle update(Vehicle vehicle) {
-        Fleet destination = requireFleet(vehicle.getFleetId());
+    public Vehicle update(Vehicle vehicle, Long expectedFleetId) {
+        // 派发、定位和绑车同样先锁车队，再锁车辆。
+        Fleet destination = fleetMapper.lockById(vehicle.getFleetId());
         Vehicle existing = records.lockVehicle(vehicle.getId());
         if (existing == null) { throw new BusinessException(404, "车辆不存在"); }
-        if (!existing.getFleetId().equals(vehicle.getFleetId())) {
-            if (!Boolean.TRUE.equals(destination.getEnabled())) {
-                throw new BusinessException("所属车队已停用");
-            }
-            for (User bound : userMapper.listByVehicleId(vehicle.getId())) {
-                if (!vehicle.getFleetId().equals(bound.getFleetId())) {
-                    throw new BusinessException("该车还绑着其他车队的司机，请先解绑再转队");
-                }
-            }
+        if (expectedFleetId != null && !Objects.equals(existing.getFleetId(), expectedFleetId)) {
+            throw new BusinessException(409, "车辆所属车队已变更，请刷新后重试");
+        }
+        boolean transfer = !Objects.equals(existing.getFleetId(), vehicle.getFleetId());
+        if (transfer) {
+            checkTransfer(existing, destination);
         }
         if (vehicleMapper.countByPlateNo(vehicle.getPlateNo(), vehicle.getId()) > 0) {
             throw new BusinessException("车牌号已存在");
         }
         validateMonitor(vehicle.getMonitorEnabled());
         vehicleMapper.update(vehicle);
-        audit.success(OperationAction.VEHICLE_UPDATE, vehicle.getId(), vehicle.getFleetId());
+        audit.success(OperationAction.VEHICLE_UPDATE, vehicle.getId(), vehicle.getFleetId(),
+                transfer ? "TRANSFER_FROM_" + existing.getFleetId() : null);
         events.publishEvent(new VehicleChanged(vehicle.getId(), false));
-        return vehicle;
+        return getById(vehicle.getId());
+    }
+
+    private void checkTransfer(Vehicle existing, Fleet destination) {
+        if (destination == null || !Boolean.TRUE.equals(destination.getEnabled())) {
+            throw new BusinessException(409, destination == null ? "目标车队不存在，请重新选择" : "目标车队已停用，请选择启用的车队");
+        }
+        if (vehicleMapper.hasBoundDriver(existing.getId())) {
+            throw new BusinessException(409, "车辆仍绑定司机，请先解绑再转队");
+        }
+        if (vehicleMapper.hasActiveTransportTask(existing.getId())) {
+            throw new BusinessException(409, "车辆有待出发或执行中的运输任务，请先完成或取消任务");
+        }
     }
 
     @Transactional
@@ -133,13 +141,15 @@ public class VehicleService {
     public void delete(Long id) {
         Vehicle vehicle = records.lockVehicle(id);
         if (vehicle == null) { throw new BusinessException(404, "车辆不存在"); }
-        if (!userMapper.listByVehicleId(id).isEmpty()) {
-            throw new BusinessException("该车还绑着司机，请先解绑");
+        var references = vehicleMapper.archiveReferences(id);
+        if (!references.isEmpty()) {
+            throw new BusinessException(409, "车辆仍关联" + String.join("、", references) + "，无法删除");
         }
-        if (cameraMapper.countByVehicleId(id) > 0) {
-            throw new BusinessException("该车还关联着摄像头，请先处理");
+        try {
+            vehicleMapper.deleteById(id);
+        } catch (DataIntegrityViolationException conflict) {
+            throw new BusinessException(409, "车辆仍有关联数据，请刷新后检查司机绑定、摄像头及运输和车辆运维记录");
         }
-        vehicleMapper.deleteById(id);
         events.publishEvent(new VehicleChanged(id, true));
         audit.success(OperationAction.VEHICLE_DELETE, id, vehicle.getFleetId());
         log.info("删除车辆 id={}", id);

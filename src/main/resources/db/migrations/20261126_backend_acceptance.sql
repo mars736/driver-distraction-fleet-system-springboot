@@ -1,29 +1,5 @@
 SET @acceptance_ddl=IF(
     EXISTS (SELECT 1 FROM information_schema.columns
-            WHERE table_schema=DATABASE() AND table_name='driver_shift' AND column_name='version'),
-    'SELECT 1', 'ALTER TABLE driver_shift ADD COLUMN version BIGINT NOT NULL DEFAULT 1'
-);
-PREPARE acceptance_stmt FROM @acceptance_ddl;
-EXECUTE acceptance_stmt;
-DEALLOCATE PREPARE acceptance_stmt;
-
-CREATE TABLE IF NOT EXISTS driver_shift_revision (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    shift_id BIGINT NOT NULL,
-    version BIGINT NOT NULL,
-    operator_id BIGINT NOT NULL,
-    changed_at DATETIME(3) NOT NULL,
-    before_type VARCHAR(8) NULL,
-    before_starts_at DATETIME(3) NULL,
-    before_ends_at DATETIME(3) NULL,
-    after_type VARCHAR(8) NOT NULL,
-    after_starts_at DATETIME(3) NULL,
-    after_ends_at DATETIME(3) NULL,
-    UNIQUE KEY uk_shift_revision (shift_id,version)
-) COMMENT '管理员排班变更历史';
-
-SET @acceptance_ddl=IF(
-    EXISTS (SELECT 1 FROM information_schema.columns
             WHERE table_schema=DATABASE() AND table_name='vehicle_telemetry' AND column_name='coordinate_system'),
     'SELECT 1', 'ALTER TABLE vehicle_telemetry ADD COLUMN coordinate_system VARCHAR(8) NOT NULL DEFAULT ''UNKNOWN'''
 );

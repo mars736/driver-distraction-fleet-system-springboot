@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="mapper.AlertBundleMapper">
+    <select id="location" resultType="mapper.AlertBundleMapper$Location">
+        SELECT id AS alert_id,fleet_id,driver_id,archive_fleet_no AS fleet_no,archive_username AS username,captured_at,key_frame_path
+        FROM alert_record WHERE id=#{id}
+    </select>
+    <select id="lockDue" resultType="mapper.AlertBundleMapper$Location">
+        SELECT p.alert_id,p.fleet_id,p.driver_id,a.archive_fleet_no AS fleet_no,a.archive_username AS username,
+               p.captured_at,a.key_frame_path
+        FROM alert_archive_bundle p LEFT JOIN alert_record a ON a.id=p.alert_id
+        WHERE p.evidence_synced_at IS NULL AND p.next_attempt_at&lt;=#{at}
+            AND (p.lease_until IS NULL OR p.lease_until&lt;=#{at})
+        ORDER BY p.next_attempt_at,p.alert_id LIMIT 1 FOR UPDATE SKIP LOCKED
+    </select>
+    <update id="lease">
+        UPDATE alert_archive_bundle SET lease_token=#{token},lease_until=#{until} WHERE alert_id=#{id}
+    </update>
+    <update id="finish">
+        UPDATE alert_archive_bundle SET evidence_synced_at=#{at},frame_mask=#{mask},lease_token=NULL,lease_until=NULL
+        WHERE alert_id=#{id} AND lease_token=#{token}
+    </update>
+    <update id="retry">
+        UPDATE alert_archive_bundle SET next_attempt_at=#{at},lease_token=NULL,lease_until=NULL
+        WHERE alert_id=#{id} AND lease_token=#{token}
+    </update>
+    <select id="archivedFrames" resultType="int">
+        SELECT frame_mask FROM alert_archive_bundle WHERE alert_id=#{id} AND evidence_synced_at IS NOT NULL
+    </select>
+</mapper>

@@ -3,6 +3,7 @@ package regression;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.mars736.driverdistractionfleetsystemspringboot.DriverDistractionFleetSystemSpringbootApplication;
 import common.util.JwtUtil;
@@ -55,9 +56,24 @@ class OpenApiExportTest {
         var spec = (ObjectNode) json.readTree(raw);
         enhance(spec);
         assertThat(spec.path("paths").size()).isGreaterThan(50);
-        assertThat(spec.at("/components/schemas/ShiftRequest/properties/expectedVersion").isObject()).isTrue();
         assertThat(spec.at("/components/schemas/Task/properties/destinationAddress").isObject()).isTrue();
         var operations = spec.path("paths");
+        assertThat(operations.has("/api/operations/workforce/available-drivers")).isTrue();
+        for (String retired : Set.of("/api/operations/workforce/shifts", "/api/operations/workforce/attendance/in",
+                "/api/operations/workforce/attendance/out", "/api/operations/workforce/attendance/summary",
+                "/api/agent/v1/shifts/preview", "/api/agent/v1/shifts/cross-fleet-preview",
+                "/api/operations/certificates", "/api/operations/reminders", "/api/operations/fleet/fuel/{id}",
+                "/api/operations/violation-dispatch/orders/{id}/legacy-revocation-note")) {
+            assertThat(operations.has(retired)).as(retired).isFalse();
+        }
+        assertThat(operations.path("/api/operations/violation-dispatch/orders/{id}/revocation-wrapup").has("post")).isTrue();
+        assertThat(spec.at("/components/schemas/WorkOrderDetail/properties")
+                .has("legacyRevocationNeedsReview")).isFalse();
+        assertThat(spec.at("/components/schemas/WorkOrderDetail/properties")
+                .has("legacyRevocationNote")).isFalse();
+        assertThat(operations.path("/api/operations/fleet-care/plans/{vehicleId}").has("put")).isTrue();
+        assertThat(operations.path("/api/operations/fleet-care/certificate-images/{id}").path("get")
+                .at("/responses/200/content/image~1png/schema/format").asText()).isEqualTo("binary");
         String orderPath = "/api/operations/transport-orders/{id}";
         var assignment = operations.path(orderPath + "/assign").path("post");
         assertThat(assignment.path("parameters").toString()).contains("Idempotency-Key");
@@ -80,14 +96,6 @@ class OpenApiExportTest {
         assertThat(spec.at("/components/schemas/AssignmentHistory/properties/id").isObject()).isTrue();
         assertThat(spec.at("/components/schemas/AssignmentHistory/properties/safetyRating/$ref").asText())
                 .isEqualTo("#/components/schemas/SafetyRatingView");
-        var shifts = spec.path("paths").path("/api/operations/workforce/shifts").path("put");
-        var shiftExamples = shifts.at("/requestBody/content/application~1json/examples");
-        assertThat(shiftExamples.at("/create/value/expectedVersion").asLong(-1)).isZero();
-        assertThat(shiftExamples.at("/update/value/expectedVersion").asLong(-1)).isEqualTo(1);
-        assertThat(shifts.at("/responses/409/content/application~1json/examples/SHIFT_OVERLAPS_REST/value/data/reason")
-                .asText()).isEqualTo("SHIFT_OVERLAPS_REST");
-        assertThat(shifts.at("/responses/409/content/application~1json/examples/REST_OVERLAPS_SHIFT/value/data/reason")
-                .asText()).isEqualTo("REST_OVERLAPS_SHIFT");
         assertThat(spec.path("paths").path("/api/drivers").path("post")
                 .at("/responses/409/content/application~1json/examples/EMPLOYEE_NO_CONFLICT/value/data/field")
                 .asText()).isEqualTo("employeeNo");
@@ -127,9 +135,9 @@ class OpenApiExportTest {
         fields.putObject("code").put("type", "integer");
         fields.putObject("message").put("type", "string");
         fields.putObject("data").put("type", "object").put("nullable", true);
-        coordinateSystems(schemas, "Point", false, "GCJ-02", "UNKNOWN");
-        coordinateSystems(schemas, "VehicleLiveStatus", true, "GCJ-02", "UNKNOWN");
-        coordinateSystems(schemas, "VehicleTrack", true, "GCJ-02", "UNKNOWN", "MIXED");
+        coordinateSystems(schemas, "Point", false, "WGS-84", "GCJ-02", "UNKNOWN");
+        coordinateSystems(schemas, "VehicleLiveStatus", true, "WGS-84", "GCJ-02", "UNKNOWN");
+        coordinateSystems(schemas, "VehicleTrack", true, "WGS-84", "GCJ-02", "UNKNOWN", "MIXED");
         nullableFields(schemas, "Task", "orderId", "orderNo", "originAddress", "destinationAddress");
         nullableFields(schemas, "OrderRow", "taskId", "driverId", "vehicleId");
         nullableFields(schemas, "TransportOrderDetail", "taskId", "driverId", "vehicleId");
@@ -156,8 +164,8 @@ class OpenApiExportTest {
             }
             errorResponse(responses, "default", "业务或请求错误，使用 code、message、data 响应");
         }));
-        shiftContract((ObjectNode) paths.path("/api/operations/workforce/shifts").path("put"));
         transportOrderContract(paths);
+        fleetCareContract(paths);
         var employeeNoConflict = conflict("工号与已有登录名或工号重复",
                 Map.of("EMPLOYEE_NO_CONFLICT", "工号已被用作现有账号的登录名或工号"), "employeeNo");
         ((ObjectNode) paths.path("/api/drivers").path("post").path("responses")).set("409", employeeNoConflict);
@@ -168,27 +176,18 @@ class OpenApiExportTest {
         responses(paths, "/api/report-jobs", "post", "409", "IDEMPOTENCY_KEY_REUSED");
         responses(paths, "/api/alerts/{id}/reviews", "post", "409", "PENDING_APPEAL / ALREADY_REVIEWED");
         responses(paths, "/api/appeals/{id}/decision", "post", "409", "APPEAL_WITHDRAWN / APPEAL_ALREADY_REVIEWED / ALERT_STATUS_CHANGED");
-        responses(paths, "/api/operations/certificates", "put", "409", "证照已新增或版本已变更");
         responses(paths, "/api/operations/driver-safety-rating/batches", "post", "409", "已有批次正在运行");
         responses(paths, "/api/operations/driver-safety-rating/batches", "post", "503", "长期安全评级未启用");
         responses(paths, "/api/operations/driver-safety-rating/batches/{id}", "get", "404", "评级批次不存在");
         detail(paths, "/api/operations/driver-safety-rating/batches", "post",
                 "平台管理员手动触发长期评级。202 表示受理，状态达到 PUBLISHED 后刷新司机档案。");
-        responses(paths, "/api/operations/fleet/fuel/{id}", "put", "409", "加油记录版本已变更或已作废");
         responses(paths, "/api/vehicles/{id}/track", "get", "422", "轨迹点过多，请缩小范围");
-        detail(paths, "/api/operations/workforce/shifts", "put",
-                "首次创建 expectedVersion=0；更新传当前 version。同一司机按北京时间检查跨夜工作与休息。");
         detail(paths, "/api/drivers/{id}", "put",
                 "资料更新忽略请求中的 vehicleId；绑车或解绑使用 PATCH /vehicle。");
         detail(paths, "/api/drivers/{id}/vehicle", "patch",
-                "省略 vehicleId 表示解绑，分配车辆要求司机在岗。正在执行任务时返回业务 code=409。");
+                "省略 vehicleId 表示解绑，分配车辆要求司机账号启用且处于空闲状态。正在执行任务时返回业务 code=409。");
         detail(paths, "/api/vehicles/{id}/track", "get",
                 "翻页传上一页 snapshotId，并沿用同一车辆及时间范围。UNKNOWN 为来源待核，MIXED 表示包含不同来源。");
-        detail(paths, "/api/operations/certificates", "put",
-                "首次登记 expectedVersion=0；续期传当前 version，证照 ID 保持一致。");
-        detail(paths, "/api/operations/fleet/fuel/{id}", "put",
-                "修正必须提交 fillStatus、expectedVersion 和非空 reason。");
-
         for (String path : Set.of("/api/recognitions/{id}/key-frame", "/api/alerts/{id}/key-frame",
                 "/api/alerts/{id}/key-frames/{offset}", "/api/cameras/{id}/recent-frames/{frameId}")) {
             binary(paths, path, "image/jpeg");
@@ -225,6 +224,33 @@ class OpenApiExportTest {
         }
     }
 
+    private static void fleetCareContract(ObjectNode paths) {
+        String root = "/api/operations/fleet-care";
+        String upload = root + "/certificates/{subjectType}/{subjectId}/{certificateType}/images";
+        var post = (ObjectNode) paths.path(upload).path("post");
+        if (post.path("parameters") instanceof ArrayNode params) {
+            for (int i = params.size() - 1; i >= 0; i--) {
+                if ("expiresOn".equals(params.get(i).path("name").asText())) { params.remove(i); }
+            }
+        }
+        var schema = post.putObject("requestBody").put("required", true).putObject("content")
+                .putObject("multipart/form-data").putObject("schema").put("type", "object");
+        schema.putArray("required").add("expiresOn");
+        var fields = schema.putObject("properties");
+        fields.putObject("expiresOn").put("type", "string").put("format", "date");
+        for (int i = 1; i <= 10; i++) {
+            fields.putObject("image" + i).put("type", "string").put("format", "binary");
+        }
+        detail(paths, upload, "post", "提交 1 至 10 张 JPEG 或 PNG，每张最多 5 MiB 和 3200 万像素。上传成功后整组替换当前证照图片。");
+        responses(paths, upload, "post", "413", "证照图片超过上传限制");
+        responses(paths, root + "/plans/{vehicleId}/complete", "post", "409", "保养周期已更新");
+        for (String transition : Set.of("start", "complete")) {
+            responses(paths, root + "/repairs/{id}/" + transition, "post", "409", "维修状态已变更");
+        }
+        binary(paths, root + "/certificate-images/{id}", "image/jpeg", "image/png");
+        detail(paths, "/api/vehicle-telemetry", "post", "coordinateSystem 支持 WGS-84 和 GCJ-02，省略时使用 GCJ-02。");
+    }
+
     private static void transportOrderContract(ObjectNode paths) {
         String root = "/api/operations/transport-orders";
         var create = (ObjectNode) paths.path(root).path("post").at("/requestBody/content/application~1json");
@@ -252,36 +278,6 @@ class OpenApiExportTest {
                 .set("409", orderStateConflict.deepCopy());
         detail(paths, root + "/{id}/assign", "post",
                 "高要求订单以确认时的最新已发布评级为准。成功后订单详情保留派发评级。重试使用原 Idempotency-Key 和原请求。");
-    }
-
-    private static void shiftContract(ObjectNode operation) {
-        var media = (ObjectNode) operation.path("requestBody").path("content").path("application/json");
-        var examples = media.putObject("examples");
-        shiftExample(examples, "create", "首次排班", 0, "2030-12-01T20:00:00", "2030-12-02T04:00:00");
-        shiftExample(examples, "update", "编辑当前版本为 1 的班次", 1,
-                "2030-12-01T20:00:00", "2030-12-02T00:00:00");
-        var shiftConflict = conflict("排班与当前版本、日期或业务安排冲突，或班次已有打卡记录",
-                Map.of(
-                        "SHIFT_PAST_DATE", "历史排班不可修改或补录",
-                        "SHIFT_VERSION_CONFLICT", "排班已被修改，请刷新",
-                        "SHIFT_OVERLAPS_REST", "工作班次与休息日重叠",
-                        "REST_OVERLAPS_SHIFT", "休息日与跨夜工作班次重叠",
-                        "SHIFT_OVERLAPS_SHIFT", "班次与相邻日期的排班重叠",
-                        "REST_OVERLAPS_TASK", "休息日与未完成的运输任务重叠",
-                        "SHIFT_OVERLAPS_LEAVE", "工作班次与已批准请假重叠"), null);
-        var conflictMedia = shiftConflict.withObjectProperty("content").withObjectProperty("application/json");
-        ((ObjectNode) conflictMedia.at("/schema/properties/data")).put("nullable", true);
-        conflictMedia.withObjectProperty("examples").putObject("attendanceExists")
-                .put("summary", "班次已有打卡记录").putObject("value").put("code", 409)
-                .put("message", "已有打卡记录的班次不能修改").putNull("data");
-        operation.withObjectProperty("responses").set("409", shiftConflict);
-    }
-
-    private static void shiftExample(ObjectNode examples, String name, String summary, long version,
-                                     String startsAt, String endsAt) {
-        examples.putObject(name).put("summary", summary).putObject("value")
-                .put("driverId", 1).put("date", startsAt.substring(0, 10)).put("type", "LATE")
-                .put("startsAt", startsAt).put("endsAt", endsAt).put("expectedVersion", version);
     }
 
     private static ObjectNode conflict(String description, Map<String, String> reasons, String field) {

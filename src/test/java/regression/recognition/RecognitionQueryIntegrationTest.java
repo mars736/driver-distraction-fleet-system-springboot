@@ -128,6 +128,10 @@ class RecognitionQueryIntegrationTest {
                 .andExpect(jsonPath("$.data.list[0].behaviorCode").isEmpty());
         mvc.perform(get("/api/recognitions").header("Authorization", driverToken).param("participated", "false"))
                 .andExpect(jsonPath("$.data.total").value(3));
+        mvc.perform(get("/api/recognitions").header("Authorization", driverToken)
+                .param("distractedOnly", "true").param("pageSize", "2").param("page", "2"))
+                .andExpect(jsonPath("$.data.total").value(4))
+                .andExpect(jsonPath("$.data.list[*].id").value(contains((int) ordinary, (int) trigger)));
         mvc.perform(get("/api/recognitions").header("Authorization", otherToken))
                 .andExpect(jsonPath("$.data.total").value(1)).andExpect(jsonPath("$.data.list[0].id").value(foreign));
     }
@@ -255,7 +259,9 @@ class RecognitionQueryIntegrationTest {
     }
 
     @Test void deletedProfileJoinsDoNotHideHistoricalRecognitionFromAdministrator() throws Exception {
-        jdbc.update("DELETE FROM vehicle WHERE id=?",vehicleA); jdbc.update("DELETE FROM fleet WHERE id=?",fleetA); jdbc.update("DELETE FROM sys_user WHERE id=?",driverA);
+        jdbc.update("DELETE FROM sys_user WHERE id=?", driverA);
+        jdbc.update("DELETE FROM vehicle WHERE id=?", vehicleA);
+        jdbc.update("DELETE FROM fleet WHERE id=?", fleetA);
         mvc.perform(get(path(trigger)).header("Authorization", adminToken)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.driverId").value(driverA)).andExpect(jsonPath("$.data.driverName").isEmpty())
                 .andExpect(jsonPath("$.data.plateNo").isEmpty()).andExpect(jsonPath("$.data.fleetName").isEmpty());

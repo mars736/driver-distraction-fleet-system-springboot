@@ -11,6 +11,7 @@ public class RecognitionQueryRequest {
     @Positive private Long driverId;
     @Positive private Long cameraId;
     @Pattern(regexp = "c[0-9]") private String behaviorCode;
+    private boolean distractedOnly;
     private Boolean ood;
     private Boolean participated;
     @Size(max = 40) private String startTime;

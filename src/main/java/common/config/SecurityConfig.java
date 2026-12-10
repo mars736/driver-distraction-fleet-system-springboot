@@ -93,6 +93,8 @@ public class SecurityConfig {
                 .requestMatchers("/api/operation-logs", "/api/operation-logs/**").hasRole("PLATFORM_ADMIN")
                 .requestMatchers("/api/report-jobs", "/api/report-jobs/**").hasRole("PLATFORM_ADMIN")
                 .requestMatchers("/api/operations/workforce", "/api/operations/workforce/**").hasAnyRole("PLATFORM_ADMIN", "DRIVER")
+                .requestMatchers("/api/operations/fleet-care", "/api/operations/fleet-care/**").hasAnyRole("PLATFORM_ADMIN", "DRIVER")
+                .requestMatchers("/api/operations/driver-safety-rating/me").hasRole("DRIVER")
                 .requestMatchers("/api/operations", "/api/operations/**").hasRole("PLATFORM_ADMIN")
                 .requestMatchers("/api/cameras", "/api/cameras/**").hasRole("PLATFORM_ADMIN")//摄像头配置的读写接口都属于管理员功能。
                 .requestMatchers("/upload/alerts", "/upload/alerts/**", "/upload/appeals", "/upload/appeals/**", "/upload/reports", "/upload/reports/**").denyAll()

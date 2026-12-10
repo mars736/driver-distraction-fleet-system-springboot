@@ -1,10 +1,10 @@
 # 运输订单与派单联调
 
-本批后端支持管理员先登记订单，再指定司机及其已绑定车辆。订单派发后生成运输任务，司机 App 沿用原任务接口完成报到。初次部署旧库时按 README 执行订单和长期评级迁移，再执行 `src/main/resources/db/migrations/20261128_transport_dispatch_rating.sql`。接口响应使用现有 `Result` 包装。
+管理员先登记订单，再指定司机及其已绑定车辆。订单派发后生成运输任务，司机 App 沿用原任务接口完成报到。已有库按 README 顺序执行订单和长期评级迁移。派单时的评级快照存入 HDFS，对应的路径记录在 `transport_task_rating_reference`。接口响应使用 `Result` 包装。
 
 ## 管理员 Web
 
-将原任务列表纳入「运输订单与派单」的运输任务页签，并在订单页提供建单、候选和确认派单。排班、请假和出勤使用原接口。
+将原任务列表纳入「运输订单与派单」的运输任务页签，并在订单页提供建单、候选和确认派单。请假审批保留独立入口。
 
 以下地址以 `/api/operations/transport-orders` 为前缀，限平台管理员。
 
@@ -20,7 +20,7 @@
 
 列表和候选读取 `data.list`、`total`、`page`、`pageSize`。候选按可选优先、司机 ID 升序排列，`eligible=false` 时禁用确认按钮。候选的 `safetyRating` 与司机档案使用同一份最新已发布结果，包括批次 UUID `batchId`、分数 `score`、等级 `level`、数据截止时间 `dataAsOf`、发布时间 `publishedAt` 和 `hasDrivingHistory`。无结果时该字段为空。
 
-高要求订单在原在岗、车队、车辆和时段规则之上校验长期评级，默认最低 A 级，即 S、A 可选。后端配置 `transport-orders.high-minimum-rating` 可调整门槛。`hasDrivingHistory` 供管理员参考。普通订单展示评级，候选资格由原派单规则决定。
+高要求订单在司机空闲、车队、车辆和时段规则之上校验长期评级，默认最低 A 级，即 S、A 可选。后端配置 `transport-orders.high-minimum-rating` 可调整门槛。`hasDrivingHistory` 供管理员参考。普通订单展示评级，候选资格由原派单规则决定。
 
 建单和编辑可通过 `dispatchFleetIds` 指定承运车队名单，例如 `[5,7]`。`fleetId` 始终表示订单归属。默认只允许归属车队承运。编辑时省略承运名单且归属车队未变，会保留原名单。传空数组，或变更归属且省略名单，会恢复为仅允许当前归属车队。订单详情返回有效的 `dispatchFleetIds`，候选返回 `fleetId` 和 `fleetName`。一张订单仍只有一条有效运输任务，任务落在所选司机和车辆实际所在的车队。已有库先执行 `20261128_cross_fleet_dispatch.sql`。
 
@@ -51,7 +51,7 @@
 }
 ```
 
-成功返回 `orderId`、`taskId`、`status` 和 `version`。确认高要求订单时，后端读取当时最新发布的评级，在同一事务中保存任务与评级快照。收到响应后刷新订单详情，在对应 `assignments[].safetyRating` 查看当时使用的评级。普通订单及历史未留评级的任务该字段为空。即使后来重新评级、取消或重派，同一请求的重放仍返回当次派发结果，已保存的快照继续用于回看。
+成功返回 `orderId`、`taskId`、`status` 和 `version`。确认高要求订单时，后端重新读取 HDFS 评级，验证已覆盖司机最新告警输入，在同一事务中保存任务与 HDFS 评级历史引用。正在更新或暂不可读时返回 `RATING_UNAVAILABLE`。收到响应后刷新订单详情，在对应 `assignments[].safetyRating` 查看当时使用的评级。普通订单及历史未留评级的任务该字段为空。即使后来重新评级、取消或重派，同一请求的重放仍返回当次派发结果，已保存的快照继续用于回看。
 
 | 订单状态 | 操作 |
 |---|---|

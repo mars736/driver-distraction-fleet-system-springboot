@@ -28,7 +28,7 @@ import static service.operations.OperationsAccess.*;
 @RequiredArgsConstructor
 public class ViolationDispatchService {
     private static final List<PersonnelAction> ACTIONS = List.of(
-            PersonnelAction.TRAINING, PersonnelAction.CHANGE_SHIFT, PersonnelAction.STOP_SHIFT);
+            PersonnelAction.TRAINING);
 
     private final ViolationDispatchMapper orders;
     private final AlertReviewMapper alerts;
@@ -72,15 +72,11 @@ public class ViolationDispatchService {
     public WorkOrderDetail detail(long id) {
         admin();
         var order = find(id);
-        boolean legacy = isLegacyRevocation(order);
-        var note = legacy ? orders.legacyRevocationNote(id) : null;
-        boolean needsReview = legacy && note == null;
-        return new WorkOrderDetail(order, availableActions(order, needsReview), needsReview, note);
+        return new WorkOrderDetail(order, availableActions(order));
     }
 
-    private List<OrderAction> availableActions(WorkOrder order, boolean needsReview) {
+    private List<OrderAction> availableActions(WorkOrder order) {
         if ("REVOKED".equals(order.alertStatus())) {
-            if (needsReview) { return List.of(OrderAction.RECORD_LEGACY_REVOCATION); }
             if (order.status() == Status.REVOKE_WRAPUP) { return List.of(OrderAction.REVOCATION_WRAPUP); }
             return List.of();
         }
@@ -97,11 +93,6 @@ public class ViolationDispatchService {
                     ? List.of(OrderAction.PERSONNEL_DECISION) : List.of();
             default -> List.of();
         };
-    }
-
-    private boolean isLegacyRevocation(WorkOrder order) {
-        return order.status() == Status.CANCELED && "REVOKED".equals(order.alertStatus())
-                && order.startedAt() != null && order.closedAt() == null && order.revocationSource() == null;
     }
 
     @Transactional
@@ -167,19 +158,6 @@ public class ViolationDispatchService {
         return find(id);
     }
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public LegacyRevocationNote recordLegacyRevocation(long id, RevocationWrapup input) {
-        long actor = admin().userId();
-        var order = lockOrder(id, Status.CANCELED, true);
-        check(isLegacyRevocation(order), 409, "工单无需历史撤销补记");
-        check(orders.legacyRevocationNote(id) == null, 409, "工单已有历史撤销补记");
-        var notes = normalizeNotes(input);
-        var note = new LegacyRevocationNote(id, notes.workDone(), notes.resolution(), actor, now());
-        check(orders.insertLegacyRevocationNote(note) == 1, 409, "历史撤销补记未写入");
-        audit.success(OperationAction.DISPATCH_LEGACY_REVOCATION, id, order.fleetId());
-        return orders.legacyRevocationNote(id);
-    }
-
     private RevocationWrapup normalizeNotes(RevocationWrapup input) {
         check(!input.workDone().isBlank() && !input.resolution().isBlank(), 400, "已完成工作和收尾说明不能为空");
         return new RevocationWrapup(input.workDone().strip(), input.resolution().strip());
@@ -198,6 +176,8 @@ public class ViolationDispatchService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Recommendation decidePersonnel(long id, PersonnelDecision input) {
         long actor = admin().userId();
+        check(ACTIONS.contains(input.action()) || input.action() == PersonnelAction.DISMISSED,
+                400, "该人员处理方式已停用");
         var order = lockActiveOrder(id, Status.CLOSED);
         check(order.recommendationAction() == null, 409, "人员建议已处理");
         var at = now();

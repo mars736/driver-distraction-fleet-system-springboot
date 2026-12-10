@@ -36,7 +36,7 @@ public class AlertDecisionService {
     private final AlertDecisionMapper mapper;
     private final VehicleMapper vehicleMapper;
     private final VehicleSpeedProvider speedProvider;
-    private final AlertRuleEngine engine;
+    private final AlertRuleConfigurationService ruleConfiguration;
     private final ObjectMapper objectMapper;
     private final KeyFrameStore keyFrameStore;
     private final AlertTimelineCapture timelineCapture;
@@ -88,7 +88,8 @@ public class AlertDecisionService {
             }
             return List.of();
         }
-        AlertRuleEngine.Evaluation evaluation = engine.evaluate(state, new AlertRuleEngine.Observation(
+        var rules = ruleConfiguration.current();
+        AlertRuleEngine.Evaluation evaluation = rules.engine().evaluate(state, new AlertRuleEngine.Observation(
                 vehicle == null ? null : vehicle.getId(), input.driverId(), input.capturedAt(),
                 validNumbers ? input.pred() : -1, input.ood(), speed, broken));
 

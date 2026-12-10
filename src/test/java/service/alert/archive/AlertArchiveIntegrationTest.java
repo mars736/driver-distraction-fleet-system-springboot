@@ -13,6 +13,11 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+
 import java.io.IOException;
 import java.net.URI;
 import java.time.LocalDateTime;
@@ -40,15 +45,20 @@ class AlertArchiveIntegrationTest {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired AlertArchiveQueue queue;
+    @Autowired mapper.AlertBundleMapper bundles;
     @Autowired ObjectMapper json;
     @Autowired PlatformTransactionManager transactions;
 
     @AfterEach
     void cleanup() {
+        jdbc.update("DELETE FROM driver_safety_rating_refresh");
+        jdbc.update("DELETE FROM alert_archive_bundle");
         jdbc.update("DELETE FROM alert_archive_outbox");
         jdbc.update("DELETE FROM alert_archive_batch");
         jdbc.update("DELETE FROM alert_archive_backfill");
         jdbc.update("DELETE FROM alert_record WHERE vehicle_id=951");
+        jdbc.update("DELETE FROM sys_user WHERE id=952");
+        jdbc.update("DELETE FROM fleet WHERE id IN (953,954)");
     }
 
     @Test
@@ -97,6 +107,79 @@ class AlertArchiveIntegrationTest {
     }
 
     @Test
+    void replayPublishesOriginalEventIntoFleetDirectoryAndKeepsWeeklyInput() throws Exception {
+        var now = LocalDateTime.now(AlertArchiveQueue.ZONE).truncatedTo(ChronoUnit.MILLIS);
+        var captured = now.minusDays(1);
+        long id = alert("BACKLOG", "CONFIRMED", captured);
+        new TransactionTemplate(transactions).executeWithoutResult(tx ->
+                queue.record(id, ArchiveEvent.Source.DIRECT_REVIEW));
+        queue.backfill(now, 10);
+        var previous = queue.claim(now, 10);
+        var original = queue.events(previous).getFirst();
+        assertThat(queue.complete(previous, now)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM alert_archive_bundle", Long.class)).isZero();
+
+        var config = new AlertArchiveProperties();
+        config.setFleetDirectory("/fleet-safety/fleets");
+        var client = mock(WebHdfsArchiveClient.class);
+        var worker = new AlertArchiveWorker(config, queue, bundles, client, json);
+        worker.runOnce(now.plusSeconds(1));
+
+        verify(client).publishAlertBundle(eq(new AlertBundlePath("/fleet-safety/fleets",
+                        original.fleetId(), original.driverId(), null, null, captured.toLocalDate(), id)),
+                eq(original), any(), argThat(bytes -> new String(bytes, java.nio.charset.StandardCharsets.UTF_8)
+                        .contains("\"status\":\"CONFIRMED\"")));
+        verify(client).publish(argThat(lease -> lease.batch().id().equals(previous.batch().id())), any());
+        assertThat(queue.claimFleetReplay(now.plusSeconds(2))).isNull();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM alert_archive_bundle WHERE alert_id=?", Long.class, id))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void alertRevisionsKeepTheFleetAndUsernameFromCreation() throws Exception {
+        var now = LocalDateTime.now(AlertArchiveQueue.ZONE).truncatedTo(ChronoUnit.MILLIS);
+        jdbc.update("INSERT INTO fleet(id,fleet_no,name) VALUES (953,'F010','原车队'),(954,'F020','新车队')");
+        jdbc.update("""
+                INSERT INTO sys_user(id,username,password,name,employee_no,role,fleet_id)
+                VALUES(952,'F010D001','fixture','司机','EMP-TEST','DRIVER',953)
+                """);
+        long id = alert("BACKLOG", "OPEN", now);
+        jdbc.update("UPDATE alert_record SET fleet_id=953 WHERE id=?", id);
+        var tx = new TransactionTemplate(transactions);
+        tx.executeWithoutResult(status -> queue.record(id, ArchiveEvent.Source.CREATED));
+        jdbc.update("UPDATE sys_user SET fleet_id=954,username='F020D001' WHERE id=952");
+        tx.executeWithoutResult(status -> {
+            jdbc.update("UPDATE alert_record SET status='CONFIRMED' WHERE id=?", id);
+            queue.record(id, ArchiveEvent.Source.DIRECT_REVIEW);
+        });
+
+        var config = new AlertArchiveProperties();
+        config.setFleetDirectory("/fleet-safety/fleets");
+        var client = mock(WebHdfsArchiveClient.class);
+        new AlertArchiveWorker(config, queue, bundles, client, json).runOnce(now.plusSeconds(1));
+
+        var expected = new AlertBundlePath(config.getFleetDirectory(), 953L, 952L,
+                "F010", "F010D001", now.toLocalDate(), id);
+        verify(client).publishAlertBundle(eq(expected), argThat(event -> event.revision() == 1
+                && "OPEN".equals(event.status())), any(), any());
+        verify(client).publishAlertBundle(eq(expected), argThat(event -> event.revision() == 2
+                && "CONFIRMED".equals(event.status())), any(), any());
+        assertThat(bundles.location(id).path(config.getFleetDirectory())).isEqualTo(expected);
+
+        long mismatched = alert("BACKLOG", "OPEN", now);
+        jdbc.update("UPDATE alert_record SET fleet_id=953 WHERE id=?", mismatched);
+        tx.executeWithoutResult(status -> queue.record(mismatched, ArchiveEvent.Source.CREATED));
+        assertThat(bundles.location(mismatched).path(config.getFleetDirectory()).directory())
+                .contains("/F010/driver-unknown/");
+
+        long afterTransfer = alert("BACKLOG", "OPEN", now);
+        jdbc.update("UPDATE alert_record SET fleet_id=954 WHERE id=?", afterTransfer);
+        tx.executeWithoutResult(status -> queue.record(afterTransfer, ArchiveEvent.Source.CREATED));
+        assertThat(bundles.location(afterTransfer).path(config.getFleetDirectory()).directory())
+                .contains("/F020/F020D001/");
+    }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "DRIVER_FLEET_HDFS_LIVE_TEST", matches = "true")
     void realHdfsReconcilesThePublishedFileAfterAnInterruptedAcknowledgement() throws Exception {
         var now = LocalDateTime.now(AlertArchiveQueue.ZONE).truncatedTo(ChronoUnit.MILLIS);
@@ -117,7 +200,7 @@ class AlertArchiveIntegrationTest {
             throw new IOException("模拟发布后未确认");
         }).doCallRealMethod().when(client).publish(any(), any());
 
-        var worker = new AlertArchiveWorker(config, queue, client, json);
+        var worker = new AlertArchiveWorker(config, queue, bundles, client, json);
         worker.runOnce(now);
         String batch = jdbc.queryForObject("SELECT batch_id FROM alert_archive_outbox WHERE alert_id=?", String.class, id);
         assertThat(batch).isNotBlank();

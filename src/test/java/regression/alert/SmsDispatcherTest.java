@@ -31,10 +31,10 @@ class SmsDispatcherTest {
     }
 
     @Test
-    void simulatedDeliveryIsNeverMarkedSent() {
-        when(sender.send(any(), any())).thenReturn(SmsSender.Delivery.SIMULATED);
+    void disabledChannelIsNeverMarkedSent() {
+        when(sender.send(any(), any())).thenReturn(SmsSender.Delivery.SKIPPED_CHANNEL_DISABLED);
         dispatcher.dispatch(List.of(alert));
-        verify(mapper).updateSmsStatus(1L, "SIMULATED");
+        verify(mapper).updateSmsStatus(1L, "SKIPPED_CHANNEL_DISABLED");
         verify(mapper, never()).updateSmsStatus(1L, "SENT");
     }
 

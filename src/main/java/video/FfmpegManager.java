@@ -81,11 +81,6 @@ public class FfmpegManager {
         if (capture != null) { retire(cameraId, capture); }
     }
 
-    public synchronized void restart(Camera camera) {
-        stop(camera.getId());
-        start(camera);
-    }
-
     public static boolean isManagedStream(String streamId) {
         return streamId != null && streamId.startsWith(MANAGED_PREFIX);
     }

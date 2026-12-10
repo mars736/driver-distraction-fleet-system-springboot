@@ -1,11 +1,19 @@
 spring:
   application:
     name: driver-distraction-fleet-system-springboot
-  datasource: #todo：后面再去配置，新建一个数据库，名字叫 driver_fleet
+  datasource:
     url: jdbc:mysql://localhost:3306/driver_fleet?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
     username: root
     password: 23dfa3e9479b2e08
     driver-class-name: com.mysql.cj.jdbc.Driver
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 52MB
+
+server:
+  tomcat:
+    max-part-count: 12
 
 mybatis:
   mapper-locations: classpath:mapper/*.xml
@@ -16,7 +24,7 @@ infer:
   batch-size: 20
   batch-timeout-ms: 100
   queue-capacity: 1024
-  fastapi-url: http://127.0.0.1:8000/predict
+  fastapi-url: http://localhost:8000/predict
 
 driver-safety-rating:
   enabled: ${DRIVER_SAFETY_RATING_ENABLED:false}
@@ -43,7 +51,7 @@ alert:
     enabled: ${ALERT_ARCHIVE_ENABLED:false}
 
 sms:
-  mode: ${FLEET_SMS_MODE:simulated}
+  mode: ${FLEET_SMS_MODE:disabled}
   aliyun:
     access-key-id: ${FLEET_SMS_ACCESS_KEY_ID:}
     access-key-secret: ${FLEET_SMS_ACCESS_KEY_SECRET:}

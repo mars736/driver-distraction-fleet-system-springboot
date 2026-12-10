@@ -1,6 +1,7 @@
 package service.telemetry;
 
 import common.exception.BusinessException;
+import dto.telemetry.CoordinateSystem;
 import dto.telemetry.VehicleTelemetryRequest;
 import entity.Vehicle;
 import lombok.RequiredArgsConstructor;
@@ -16,6 +17,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import service.alert.VehicleSpeedProvider;
 import vo.telemetry.StoppedMotionCheck;
+import vo.telemetry.VehiclePosition;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -60,9 +62,18 @@ public class VehicleTelemetryService implements VehicleSpeedProvider {
         var previousSample = mapper.findLatestForDriver(vehicle.getId(), driverId);
         Double speedKmh = request.speedMps() == null
                 ? null : request.speedMps().multiply(BigDecimal.valueOf(3.6)).doubleValue();
-        mapper.insertSample(vehicle.getId(), driverId, sampledAt, request.latitude().doubleValue(),
-                request.longitude().doubleValue(), speedKmh, now);
+        var coordinateSystem = request.coordinateSystem() == null ? CoordinateSystem.GCJ_02 : request.coordinateSystem();
+        var point = new VehiclePosition(vehicle.getId(), driverId, sampledAt, request.latitude().doubleValue(),
+                request.longitude().doubleValue(), speedKmh, now, coordinateSystem.code());
+        mapper.insertSample(point.vehicleId(), point.driverId(), point.sampledAt(), point.latitude(),
+                point.longitude(), point.speedKmh(), point.receivedAt(), point.coordinateSystem());
         if (previousSample != null && sampledAt <= previousSample.sampledAt()) { return; }
+        long ingestId = records.generatedId();
+        var mileageAnchor = mapper.mileageAnchor(vehicle.getId());
+        if (mileageAnchor == null || sampledAt > mileageAnchor.sampledAt()) {
+            double leg = TelemetryDistance.mileageKm(mileageAnchor, point);
+            mapper.advanceMileage(vehicle.getId(), ingestId, BigDecimal.valueOf(leg));
+        }
 
         if (!users.findActiveDriversByVehicle(vehicle.getId()).equals(List.of(driverId))) {
             mapper.clearMotionState(vehicle.getId());

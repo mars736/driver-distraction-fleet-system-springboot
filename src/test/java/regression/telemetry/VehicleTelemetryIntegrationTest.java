@@ -72,8 +72,6 @@ class VehicleTelemetryIntegrationTest {
         jdbc.update("DELETE FROM vehicle_stopped_motion_state WHERE vehicle_id = ?", vehicle);
         jdbc.update("DELETE FROM vehicle_stopped_motion_check WHERE vehicle_id = ?", vehicle);
         jdbc.update("DELETE FROM vehicle_telemetry WHERE vehicle_id = ?", vehicle);
-        jdbc.update("DELETE FROM driver_attendance WHERE shift_id IN (SELECT id FROM driver_shift WHERE fleet_id=?)", fleet);
-        jdbc.update("DELETE FROM driver_shift WHERE fleet_id=?", fleet);
         jdbc.update("DELETE FROM sys_user WHERE fleet_id = ?", fleet);
         jdbc.update("DELETE FROM vehicle WHERE id = ?", vehicle);
         jdbc.update("DELETE FROM fleet WHERE id = ?", fleet);
@@ -114,9 +112,8 @@ class VehicleTelemetryIntegrationTest {
 
     @Test
     void onlyBoundDriversCanReportValidSamples() throws Exception {
-        long admin = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = 'admin'", Long.class);
         mvc.perform(request(sampledAt, "1")).andExpect(status().isUnauthorized());
-        report(admin, sampledAt, "1").andExpect(status().isForbidden());
+        mvc.perform(request(sampledAt, "1").header("Authorization", adminToken())).andExpect(status().isForbidden());
         report(otherDriver, sampledAt, "1").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value(409));
         report(driver, sampledAt, "-1").andExpect(status().isBadRequest());
         report(driver, sampledAt - 600_000, "1").andExpect(status().isBadRequest());
@@ -134,8 +131,7 @@ class VehicleTelemetryIntegrationTest {
         long mismatchedFleet = jdbc.queryForObject("SELECT id FROM fleet WHERE fleet_no=?", Long.class, plate);
         String bearer = "Bearer " + jwt.generateToken(driver, 0);
         String unbound = "Bearer " + jwt.generateToken(otherDriver, 0);
-        long admin = jdbc.queryForObject("SELECT id FROM sys_user WHERE username='admin'", Long.class);
-        String adminBearer = "Bearer " + jwt.generateToken(admin, 0);
+        String adminBearer = adminToken();
         try {
             mvc.perform(get("/api/vehicles/{id}", vehicle).header("Authorization", bearer))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.id").value(vehicle));
@@ -171,7 +167,6 @@ class VehicleTelemetryIntegrationTest {
     @Test
     void vehicleListAndManagementRoutesStayAdministratorOnly() throws Exception {
         String bearer = "Bearer " + jwt.generateToken(driver, 0);
-        long admin = jdbc.queryForObject("SELECT id FROM sys_user WHERE username='admin'", Long.class);
         mvc.perform(get("/api/vehicles/{id}", vehicle)).andExpect(status().isUnauthorized());
         for (String path : new String[]{"/api/vehicles", "/api/vehicles/live-status", "/api/vehicles/" + vehicle + "/track"}) {
             mvc.perform(get(path).header("Authorization", bearer)).andExpect(status().isForbidden());
@@ -181,19 +176,18 @@ class VehicleTelemetryIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/vehicles").param("fleetId", String.valueOf(fleet))
-                        .header("Authorization", "Bearer " + jwt.generateToken(admin, 0)))
+                        .header("Authorization", adminToken()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1));
     }
 
     @Test
     void liveStatusUsesCurrentBindingAndHidesStaleSpeedFromAdmin() throws Exception {
-        long admin = jdbc.queryForObject("SELECT id FROM sys_user WHERE username = 'admin'", Long.class);
         var query = get("/api/vehicles/live-status").param("fleetId", Long.toString(fleet));
         mvc.perform(query.header("Authorization", "Bearer " + jwt.generateToken(driver, 0)))
                 .andExpect(status().isForbidden());
 
         var adminQuery = get("/api/vehicles/live-status").param("fleetId", Long.toString(fleet))
-                .header("Authorization", "Bearer " + jwt.generateToken(admin, 0));
+                .header("Authorization", adminToken());
         report(driver, sampledAt - 60_000, "2.5").andExpect(status().isOk());
         mvc.perform(adminQuery).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.list[0].online").value(false))
@@ -273,13 +267,6 @@ class VehicleTelemetryIntegrationTest {
     @Test
     void concurrentBindingsCanOnlyLeaveOneEnabledDriverAssigned() throws Exception {
         jdbc.update("UPDATE sys_user SET vehicle_id=NULL WHERE id=?", driver);
-        for (long id : new long[]{driver, otherDriver}) {
-            var at = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"));
-            jdbc.update("INSERT INTO driver_shift(driver_id,fleet_id,shift_date,shift_type,starts_at,ends_at) VALUES(?,?,?,'EARLY',?,?)",
-                    id, fleet, at.toLocalDate(), at.minusHours(1), at.plusHours(1));
-            jdbc.update("INSERT INTO driver_attendance(shift_id,clock_in_at,clock_in_lat,clock_in_lon) "
-                    + "SELECT id,?,0,0 FROM driver_shift WHERE driver_id=?", at, id);
-        }
         String token = adminToken();
         var ready = new CountDownLatch(1);
         try (var pool = Executors.newFixedThreadPool(2)) {

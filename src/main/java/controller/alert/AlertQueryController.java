@@ -6,7 +6,6 @@ import dto.alert.AlertQueryRequest;
 import jakarta.validation.Valid;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
@@ -19,8 +18,6 @@ import vo.alert.AlertTimelineItem;
 import vo.alert.AlertFrameAvailability;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 
 @RestController
@@ -58,11 +55,11 @@ public class AlertQueryController {
         return image(service.timelineFrame(id, offset), "alert-" + id + "-" + offset + ".jpg", request);
     }
 
-    private ResponseEntity<Resource> image(Path path, String filename, HttpServletRequest request) throws IOException {
+    private ResponseEntity<Resource> image(Resource resource, String filename, HttpServletRequest request) throws IOException {
         return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG)
-                .contentLength(Files.size(path)).cacheControl(CacheControl.noStore())
+                .contentLength(resource.contentLength()).cacheControl(CacheControl.noStore())
                 .header("Content-Disposition", ContentDisposition.inline().filename(filename).build().toString())
-                .body("HEAD".equals(request.getMethod()) ? null : new FileSystemResource(path));
+                .body("HEAD".equals(request.getMethod()) ? null : resource);
     }
 
 }

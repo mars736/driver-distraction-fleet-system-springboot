@@ -15,6 +15,7 @@ public class AlertArchiveProperties {
     private URI webhdfsUri;
     private String user;
     private String directory = "/fleet-safety/alert-events";
+    private String fleetDirectory;
     private Map<String, String> datanodes = Map.of();
     private int datanodePort = 9864;
     private int batchSize = 250;

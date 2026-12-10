@@ -17,8 +17,8 @@ while true; do
     if paths=$(hdfs dfs -find "$root/batches" -name ready.ok -print 2>/dev/null); then
         while IFS= read -r marker; do
             batch=${marker%/ready.ok}
-            [[ "$batch" =~ /batches/[a-f0-9-]{36}$ ]] || continue
-            if ! hdfs dfs -test -e "$batch/outcome.tsv"; then
+            [[ "$batch" =~ /batches/[0-9-]{10}/(full|driver-[A-Za-z0-9_~-]+)-[0-9]{6}-[0-9]{3}$ ]] || continue
+            if ! hdfs dfs -test -e "$batch/outcome.json"; then
                 hadoop jar "$jar" "-Dyarn.app.mapreduce.am.staging-dir=$root/yarn-staging" "$batch" "$archive" \
                     || printf 'Rating job failed for %s\n' "$batch" >&2
             fi

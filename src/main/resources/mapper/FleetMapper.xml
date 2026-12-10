@@ -70,6 +70,29 @@
         WHERE id=#{id}
     </update>
 
+    <select id="archiveReferences" resultType="string">
+        SELECT '承运范围' WHERE EXISTS(SELECT 1 FROM transport_order_dispatch_fleet WHERE fleet_id=#{id})
+        UNION ALL
+        SELECT '运输任务' WHERE EXISTS(SELECT 1 FROM transport_task WHERE fleet_id=#{id})
+        UNION ALL
+        SELECT '司机请假记录' WHERE EXISTS(SELECT 1 FROM driver_leave WHERE fleet_id=#{id})
+        UNION ALL
+        SELECT '安全识别与告警记录'
+        WHERE EXISTS(SELECT 1 FROM recognition_record WHERE fleet_id=#{id})
+           OR EXISTS(SELECT 1 FROM alert_record WHERE fleet_id=#{id})
+           OR EXISTS(SELECT 1 FROM alert_appeal WHERE fleet_id=#{id})
+        UNION ALL
+        SELECT '安全归档记录'
+        WHERE EXISTS(SELECT 1 FROM alert_archive_outbox WHERE fleet_id=#{id})
+           OR EXISTS(SELECT 1 FROM alert_archive_bundle WHERE fleet_id=#{id})
+        UNION ALL
+        SELECT '停运移动记录'
+        WHERE EXISTS(SELECT 1 FROM vehicle_stopped_motion_check WHERE fleet_id=#{id})
+           OR EXISTS(SELECT 1 FROM vehicle_stopped_motion_state WHERE fleet_id=#{id})
+        UNION ALL
+        SELECT '车辆运维提醒记录' WHERE EXISTS(SELECT 1 FROM operation_reminder WHERE fleet_id=#{id})
+    </select>
+
     <delete id="deleteById">
         DELETE FROM fleet WHERE id = #{id}
     </delete>

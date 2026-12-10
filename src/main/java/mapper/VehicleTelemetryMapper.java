@@ -24,7 +24,10 @@ public interface VehicleTelemetryMapper {
     void insertSample(@Param("vehicleId") long vehicleId, @Param("driverId") long driverId,
                       @Param("sampledAt") long sampledAt, @Param("latitude") double latitude,
                       @Param("longitude") double longitude, @Param("speedKmh") Double speedKmh,
-                      @Param("receivedAt") long receivedAt);
+                      @Param("receivedAt") long receivedAt, @Param("coordinateSystem") String coordinateSystem);
+    VehiclePosition mileageAnchor(long vehicleId);
+    void advanceMileage(@Param("vehicleId") long vehicleId, @Param("ingestId") long ingestId,
+                        @Param("legKm") java.math.BigDecimal legKm);
     VehiclePosition findLatestForDriver(@Param("vehicleId") long vehicleId, @Param("driverId") long driverId);
     List<VehicleLivePosition> findLivePositions(@Param("vehicleIds") List<Long> vehicleIds);
     List<OfflineCandidate> findOfflineCandidates(@Param("vehicleIds") List<Long> vehicleIds,

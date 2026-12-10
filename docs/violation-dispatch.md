@@ -13,7 +13,7 @@
 |---|---|
 | `GET /orders` | 保持数组，支持 `fleetId`、`driverId`、`status`、`risk`、`alertId`，默认第 1 页、每页 20 条 |
 | `GET /orders/page` | 支持同样的筛选和 `pageSize`，后续参数 `beforeId` 使用上页的 `nextCursor` |
-| `GET /orders/{id}` | 查看工单、原告警状态、处置人与处置结果，含 `availableActions` 和历史撤销补记 |
+| `GET /orders/{id}` | 查看工单、原告警状态、处置人与处置结果，含 `availableActions` |
 | `PUT /operator-position` | 登录的管理员上报自己的位置，正文如 `{"latitude":24.48,"longitude":118.08}` |
 | `GET /orders/{id}/candidates` | 查询启用管理员的派发排序，返回距离和未完成工单数 |
 | `POST /orders/{id}/assign` | 手动派发，正文如 `{"assigneeId":2}` |
@@ -21,7 +21,6 @@
 | `POST /orders/{id}/start` | 开始处置 |
 | `POST /orders/{id}/close` | 关闭处置中的有效告警工单，正文如 `{"outcome":"HANDLED","resolution":"已核对并完成安全沟通"}` |
 | `POST /orders/{id}/revocation-wrapup` | 管理员关闭待撤销收尾工单，正文如 `{"workDone":"已与司机沟通","resolution":"根据撤销结论停止处置"}` |
-| `POST /orders/{id}/legacy-revocation-note` | 管理员给旧版提前取消的已开始工单补记，提交 `workDone` 和 `resolution` |
 | `GET /orders/{id}/personnel-recommendation` | 查看人员调整建议、有效性及历史决定 |
 | `POST /orders/{id}/personnel-recommendation` | 审核建议，正文如 `{"action":"TRAINING","note":"安排参加安全培训"}` |
 
@@ -33,7 +32,7 @@
 
 司机评分依照原告警状态计算。工单关闭保存处理结论，告警确认或撤销仍从原来的告警复核和申诉入口完成。告警撤销后，原采集月份的评分依现有规则回补。
 
-已关闭的高危工单在原告警仍为已确认，且司机最近 30 天内累计至少 3 条已确认高危违规时给出人员建议。窗口和阈值可通过 `operations.dispatch.high-risk-window-days`、`operations.dispatch.high-risk-threshold` 配置。管理员可选择 `TRAINING`、`CHANGE_SHIFT`、`STOP_SHIFT` 或 `DISMISSED` 并填写理由。审核后的排班或任务调整通过现有车队运营接口办理。原告警撤销后，已经记录的处理决定仍可追溯。
+已关闭的高危工单在原告警仍为已确认，且司机最近 30 天内累计至少 3 条已确认高危违规时给出人员建议。窗口和阈值可通过 `operations.dispatch.high-risk-window-days`、`operations.dispatch.high-risk-threshold` 配置。管理员可选择 `TRAINING` 或 `DISMISSED` 并填写理由。任务调整通过车队运营接口办理。原告警撤销后，已经记录的处理决定仍可追溯。
 
 ## 联调顺序
 
@@ -50,7 +49,7 @@
 部署已有数据库时先执行 `20261126_alert_appeal_workflow.sql`。历史工单的原状态保持原样。
 
 
-## 告警跳转、分页和历史补记
+## 告警跳转、分页和可用操作
 
 管理员的告警详情返回可空的 `workOrderId`。旧版工单列表和游标列表均可传 `alertId` 精确筛选，
 并可与车队等条件一起使用。游标列表的 `records` 按工单 ID 倒序，`hasNext` 为真时，
@@ -58,9 +57,5 @@
 工单详情继续返回 `alertId`，供前端从工单打开告警。
 
 `availableActions` 根据当前权限和状态返回 `ASSIGN`、`ASSIGN_NEAREST`、`START`、
-`CLOSE`、`REVOCATION_WRAPUP`、`PERSONNEL_DECISION` 或 `RECORD_LEGACY_REVOCATION` 中的适用操作。
+`CLOSE`、`REVOCATION_WRAPUP` 或 `PERSONNEL_DECISION` 中的适用操作。
 提交操作时服务端以最新状态为准。
-
-`legacyRevocationNeedsReview` 提示管理员核对已开始且被旧版提前取消的工单。
-管理员可以追加一次 `legacyRevocationNote`，其中保存已完成的工作、说明、补记人和实际补记时间。
-工单的取消状态、开始时间和原结论保留。已有数据库需执行 `20261126_review_work_order.sql`。

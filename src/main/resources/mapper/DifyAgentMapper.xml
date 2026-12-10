@@ -19,19 +19,105 @@
         <if test="fleetId != null">AND u.fleet_id=#{fleetId}</if>
         ORDER BY u.id LIMIT #{limit} OFFSET #{offset}
     </select>
-    <select id="driversInFleets" resultType="dto.operations.DifyAgent$DriverOption">
-        <include refid="enabledDrivers"/>
-        <if test="!fleetIds.isEmpty()">AND u.fleet_id IN
-            <foreach collection="fleetIds" item="id" open="(" separator="," close=")">#{id}</foreach>
-        </if>
-        <if test="!driverIds.isEmpty()">AND u.id IN
-            <foreach collection="driverIds" item="id" open="(" separator="," close=")">#{id}</foreach>
-        </if>
-        ORDER BY u.id LIMIT #{limit} OFFSET #{offset}
-    </select>
     <select id="driverLabels" resultType="dto.operations.DifyAgent$DriverLabel">
         SELECT id, name FROM sys_user WHERE id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+    <select id="lookup" resultType="dto.operations.DifyAgent$CatalogItem">
+        SELECT c.id,c.name,c.fleet_name,c.plate_no,c.enabled
+        FROM (
+            <choose>
+                <when test="kind.name() == 'FLEET'">
+                    SELECT f.id,f.name,f.name AS fleet_name,NULL AS plate_no,f.enabled,f.enabled AS catalog_enabled
+                    FROM fleet f
+                </when>
+                <when test="kind.name() == 'DRIVER'">
+                    SELECT u.id,u.name,f.name AS fleet_name,v.plate_no,u.enabled,
+                        (u.enabled=1 AND f.enabled=1) AS catalog_enabled
+                    FROM sys_user u
+                    LEFT JOIN fleet f ON f.id=u.fleet_id
+                    LEFT JOIN vehicle v ON v.id=u.vehicle_id AND v.fleet_id=u.fleet_id
+                    WHERE u.role='DRIVER'
+                </when>
+                <otherwise>
+                    SELECT v.id,v.plate_no AS name,f.name AS fleet_name,v.plate_no,v.monitor_enabled AS enabled,
+                        f.enabled AS catalog_enabled
+                    FROM vehicle v JOIN fleet f ON f.id=v.fleet_id
+                </otherwise>
+            </choose>
+        ) c
+        <where>
+            <if test="keyword == null and fleetName == null">c.catalog_enabled=1</if>
+            <if test="keyword != null">
+                AND LOCATE(CAST(LOWER(#{keyword}) AS BINARY),CAST(LOWER(c.name) AS BINARY)) &gt; 0
+            </if>
+            <if test="fleetName != null">
+                AND LOCATE(CAST(LOWER(#{fleetName}) AS BINARY),CAST(LOWER(c.fleet_name) AS BINARY)) &gt; 0
+            </if>
+        </where>
+        ORDER BY
+        <if test="keyword != null">
+            (CAST(LOWER(c.name) AS BINARY)=CAST(LOWER(#{keyword}) AS BINARY)) DESC,
+        </if>
+        <if test="fleetName != null">
+            (CAST(LOWER(c.fleet_name) AS BINARY)=CAST(LOWER(#{fleetName}) AS BINARY)) DESC,
+        </if>
+        c.id LIMIT #{limit} OFFSET #{offset}
+    </select>
+    <sql id="certificateExpiryScope">
+        FROM operation_certificate c
+        LEFT JOIN sys_user u ON c.subject_type='DRIVER' AND u.id=c.subject_id AND u.role='DRIVER'
+        LEFT JOIN vehicle v ON c.subject_type='VEHICLE' AND v.id=c.subject_id
+        LEFT JOIN fleet f ON f.id=COALESCE(u.fleet_id,v.fleet_id)
+        WHERE (u.id IS NOT NULL OR v.id IS NOT NULL)
+        <choose>
+            <when test="filter.driverId != null and filter.vehicleId != null">
+                AND (u.id=#{filter.driverId} OR v.id=#{filter.vehicleId})
+            </when>
+            <when test="filter.driverId != null">AND u.id=#{filter.driverId}</when>
+            <when test="filter.vehicleId != null">AND v.id=#{filter.vehicleId}</when>
+        </choose>
+        <if test="filter.fleetId != null">AND f.id=#{filter.fleetId}</if>
+        AND c.expires_on &lt;= #{filter.windowEnd}
+        <choose>
+            <when test="filter.status.name() == 'EXPIRED'">AND c.expires_on &lt; #{filter.today}</when>
+            <when test="filter.status.name() == 'EXPIRING'">AND c.expires_on &gt;= #{filter.today}</when>
+        </choose>
+    </sql>
+    <select id="expiringCertificates" resultType="dto.operations.DifyAgent$CertificateExpiry">
+        SELECT c.id,c.subject_type,COALESCE(u.name,v.plate_no) AS subject_name,v.plate_no,f.name AS fleet_name,
+            c.certificate_type,c.expires_on,
+            CASE WHEN c.expires_on &lt; #{filter.today} THEN 'EXPIRED' ELSE 'EXPIRING' END AS status
+        <include refid="certificateExpiryScope"/>
+        ORDER BY c.expires_on,c.id LIMIT #{limit} OFFSET #{offset}
+    </select>
+    <select id="countExpiringCertificates" resultType="long">
+        SELECT COUNT(*) <include refid="certificateExpiryScope"/>
+    </select>
+    <sql id="maintenanceScope">
+        <where>
+            <if test="vehicleId != null">v.id=#{vehicleId}</if>
+            <if test="fleetId != null">AND v.fleet_id=#{fleetId}</if>
+        </where>
+    </sql>
+    <select id="maintenance" resultType="dto.operations.DifyAgent$MaintenanceRow">
+        SELECT v.id AS vehicle_id,v.plate_no,f.name AS fleet_name,
+            CASE
+                WHEN p.id IS NULL THEN 'NO_PLAN'
+                WHEN <include refid="mapper.FleetCareMapper.planDue"/> THEN 'DUE'
+                WHEN <include refid="mapper.FleetCareMapper.planNextDate"/> &lt;= DATE_ADD(#{today}, INTERVAL 7 DAY)
+                    OR p.interval_km-(v.gps_total_km-p.baseline_km) &lt;= 500 THEN 'DUE_SOON'
+                ELSE 'OK'
+            END AS status,
+            <include refid="mapper.FleetCareMapper.planNextDate"/> AS next_date,
+            GREATEST(p.interval_km-(v.gps_total_km-p.baseline_km),0) AS remaining_km
+        FROM vehicle v JOIN fleet f ON f.id=v.fleet_id LEFT JOIN vehicle_maintenance_plan p ON p.vehicle_id=v.id
+        <include refid="maintenanceScope"/>
+        ORDER BY FIELD(status,'DUE','DUE_SOON','OK','NO_PLAN'), next_date IS NULL, next_date, v.id
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+    <select id="countMaintenance" resultType="long">
+        SELECT COUNT(*) FROM vehicle v <include refid="maintenanceScope"/>
     </select>
     <insert id="saveDraft">
         INSERT INTO dify_agent_draft(id, actor_id, action, payload, expires_at)
@@ -39,7 +125,7 @@
     </insert>
     <sql id="draftForActor">
         SELECT id, actor_id, action, payload, expires_at, result FROM dify_agent_draft
-        WHERE id=#{id} AND actor_id=#{actorId}
+        WHERE id=#{id} AND actor_id=#{actorId} AND action='ORDER'
     </sql>
     <select id="findDraft" resultType="dto.operations.DifyAgent$DraftRow">
         <include refid="draftForActor"/>
@@ -55,6 +141,7 @@
     </delete>
     <sql id="archiveScope">
         o.captured_at&gt;=#{start} AND o.captured_at&lt;#{end} AND o.driver_id IS NOT NULL
+        <if test="vehicleId != null">AND o.vehicle_id=#{vehicleId}</if>
         <if test="!fleetIds.isEmpty()">AND o.fleet_id IN
             <foreach collection="fleetIds" item="id" open="(" separator="," close=")">#{id}</foreach>
         </if>
@@ -70,7 +157,15 @@
         ORDER BY b.synced_at, b.id LIMIT #{limit}
     </select>
     <select id="archiveCoverage" resultType="dto.operations.DifyAgent$ArchiveCoverage">
-        SELECT (SELECT MAX(synced_at) FROM alert_archive_batch) AS latest_batch_synced_at,
+        SELECT (
+            <choose>
+                <when test="vehicleId != null">
+                    SELECT MAX(b.synced_at) FROM alert_archive_outbox o JOIN alert_archive_batch b ON b.id=o.batch_id
+                    WHERE <include refid="archiveScope"/>
+                </when>
+                <otherwise>SELECT MAX(synced_at) FROM alert_archive_batch</otherwise>
+            </choose>
+        ) AS latest_batch_synced_at,
                (SELECT COUNT(*) FROM alert_archive_outbox o LEFT JOIN alert_archive_batch b ON b.id=o.batch_id
                 WHERE <include refid="archiveScope"/> AND b.synced_at IS NULL) AS pending_events,
                EXISTS(SELECT 1 FROM alert_archive_backfill WHERE id=1 AND last_id&gt;=through_id) AS backfill_complete

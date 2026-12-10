@@ -1,25 +1,23 @@
 package service.rating;
 
 import common.exception.BusinessException;
-import entity.User;
 import lombok.RequiredArgsConstructor;
 import mapper.DriverSafetyRatingMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import service.alert.archive.AlertArchiveProperties;
 import service.rating.DriverSafetyRating.*;
 
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
-import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.function.Function;
-import java.util.stream.Collectors;
+
+import static service.rating.DriverSafetyRating.RULE_VERSION;
 
 @Service
 @RequiredArgsConstructor
@@ -27,6 +25,7 @@ public class DriverSafetyRatingStore {
     static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     private static final int LIMIT = 100_000;
     private final DriverSafetyRatingProperties properties;
+    private final AlertArchiveProperties archive;
     private final DriverSafetyRatingMapper mapper;
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -34,7 +33,7 @@ public class DriverSafetyRatingStore {
         if (!properties.isEnabled()) { throw new BusinessException(503, "长期安全评级作业未启用"); }
         lock();
         if (mapper.active() != null) { throw new BusinessException(409, "已有长期安全评级批次在执行"); }
-        return create(now(), null);
+        return create(now(), null, null);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -42,13 +41,16 @@ public class DriverSafetyRatingStore {
         lock();
         Batch active = mapper.active();
         if (active != null) { return active; }
-        LocalDate week = weekAt(now);
-        return mapper.hasWeek(week) ? null : create(now, week);
+        mapper.enqueueUnrated(now);
+        LocalDate day = dayAt(now);
+        if (!mapper.hasDay(day)) { return create(now, day, null); }
+        Long driver = mapper.nextRefresh(now, archive.getFleetDirectory() != null);
+        return driver == null ? null : create(now, null, driver);
     }
 
-    private Batch create(LocalDateTime at, LocalDate week) {
+    private Batch create(LocalDateTime at, LocalDate day, Long driver) {
         String id = UUID.randomUUID().toString();
-        mapper.create(id, at, week);
+        mapper.create(id, at, day, driver, RULE_VERSION);
         mapper.setActive(id);
         return mapper.find(id);
     }
@@ -65,36 +67,41 @@ public class DriverSafetyRatingStore {
         Batch batch = mapper.active();
         if (batch == null || !expected.id().equals(batch.id()) || batch.status() != Status.PENDING) { return false; }
         if (batch.frozenAt() != null) { return true; }
-        if (!mapper.backfillComplete() || mapper.hasPendingArchive(batch.dataAsOf())) { return false; }
+        Long driver = batch.targetDriverId();
+        if (!mapper.backfillComplete() || mapper.hasPendingArchive(batch.dataAsOf(), driver)
+                || (archive.getFleetDirectory() != null && mapper.hasPendingFleetArchive(batch.dataAsOf(), driver))) {
+            return false;
+        }
 
-        var roster = mapper.rosterAt(batch.dataAsOf());
-        var files = mapper.archivedFiles(batch.dataAsOf());
+        var roster = mapper.rosterAt(batch.dataAsOf(), driver);
+        if (driver != null && roster.isEmpty()) {
+            failActive(batch, "本批次的司机已不存在或没有所属车队");
+            return false;
+        }
+        var files = mapper.archivedFiles(batch.dataAsOf(), driver);
         if (roster.size() > LIMIT || files.size() > LIMIT) {
             throw new IllegalArgumentException("评级快照超过 100000 名司机或归档文件");
         }
         forChunks(roster, rows -> mapper.saveRoster(batch.id(), rows));
         forChunks(files, rows -> mapper.saveFiles(batch.id(), rows));
-        mapper.freeze(batch.id(), now);
+        if (RULE_VERSION.equals(batch.ruleVersion())) {
+            var intervals = mapper.taskIntervalsAt(batch.id(), batch.dataAsOf(), LIMIT + 1);
+            if (intervals.size() > LIMIT) { throw new IllegalArgumentException("评级快照超过 100000 段运输行驶区间"); }
+            forChunks(intervals, rows -> mapper.saveTaskIntervals(batch.id(), rows));
+        }
+        mapper.freeze(batch.id(), now, RatingPaths.batch(batch.dataAsOf(), driver == null ? null : roster.getFirst()));
         return true;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void publish(String id, List<Result> results, String stage1, String stage2, LocalDateTime now) {
+    public void publish(String id, String stage1, String stage2, LocalDateTime now) {
         lock();
         Batch batch = mapper.active();
         if (batch == null || !batch.id().equals(id) || batch.status() != Status.RUNNING) { return; }
-        var drivers = mapper.loadRoster(id).stream().collect(Collectors.toMap(Roster::driverId, Function.identity()));
-        if (drivers.size() != results.size()) { throw new IllegalArgumentException("评级结果数量与冻结名单不符"); }
-        for (Result result : results) {
-            Roster driver = drivers.remove(result.driverId());
-            if (driver == null || driver.hasDrivingHistory() != result.hasDrivingHistory()) {
-                throw new IllegalArgumentException("评级结果包含重复、未知司机或不匹配的驾驶历史");
-            }
-        }
-        forChunks(results, rows -> mapper.saveResults(id, rows));
         mapper.progress(id, stage1, stage2);
         mapper.published(id, now);
-        mapper.setPublished(id);
+        mapper.completeRefresh(id, batch.dataAsOf());
+        mapper.setActive(null);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -102,24 +109,22 @@ public class DriverSafetyRatingStore {
         lock();
         Batch batch = mapper.active();
         if (batch == null || !batch.id().equals(id)) { return; }
-        mapper.failed(id, message);
-        mapper.setActive(null);
+        failActive(batch, message);
     }
 
-    public void attach(List<User> drivers) {
-        if (drivers.isEmpty()) { return; }
-        var ids = drivers.stream().map(User::getId).toList();
-        var ratings = mapper.currentRatings(ids).stream().collect(Collectors.toMap(DriverView::driverId, DriverView::view));
-        drivers.forEach(driver -> driver.setSafetyRating(ratings.get(driver.getId())));
+    private void failActive(Batch batch, String message) {
+        mapper.failed(batch.id(), message);
+        if (batch.targetDriverId() != null) { mapper.postponeRefresh(batch.targetDriverId(), now().plusMinutes(1)); }
+        mapper.setActive(null);
     }
 
     private void lock() {
         if (mapper.lockControl() == null) { throw new IllegalStateException("长期评级控制行尚未迁移"); }
     }
 
-    static LocalDate weekAt(LocalDateTime now) {
-        LocalDate monday = now.toLocalDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
-        return now.isBefore(monday.atTime(2, 0)) ? monday.minusWeeks(1) : monday;
+    static LocalDate dayAt(LocalDateTime now) {
+        var day = now.toLocalDate();
+        return now.isBefore(day.atTime(2, 0)) ? day.minusDays(1) : day;
     }
 
     static LocalDateTime now() { return LocalDateTime.now(ZONE).truncatedTo(ChronoUnit.MILLIS); }

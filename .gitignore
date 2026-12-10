@@ -36,6 +36,7 @@ build/
 smoke_test_input.mp4
 
 ### Runtime artifacts ###
+/config/application.yml
 /upload/
 /var/
 __pycache__/

@@ -12,5 +12,10 @@ public record VehicleTelemetryRequest(
         @NotNull @Positive Long sampledAt,
         @NotNull @DecimalMin("-90") @DecimalMax("90") BigDecimal latitude,
         @NotNull @DecimalMin("-180") @DecimalMax("180") BigDecimal longitude,
-        @DecimalMin("0") @DecimalMax("100") BigDecimal speedMps) {
+        @DecimalMin("0") @DecimalMax("100") BigDecimal speedMps,
+        CoordinateSystem coordinateSystem) {
+    public VehicleTelemetryRequest(Long vehicleId, Long sampledAt, BigDecimal latitude,
+                                   BigDecimal longitude, BigDecimal speedMps) {
+        this(vehicleId, sampledAt, latitude, longitude, speedMps, null);
+    }
 }

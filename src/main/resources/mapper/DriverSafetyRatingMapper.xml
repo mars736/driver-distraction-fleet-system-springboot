@@ -4,21 +4,23 @@
     <select id="lockControl" resultType="int">
         SELECT id FROM driver_safety_rating_control WHERE id=1 FOR UPDATE
     </select>
-    <select id="lockPublicationForShare" resultType="int" useCache="false" flushCache="true">
-        SELECT id FROM driver_safety_rating_control WHERE id=1 FOR SHARE
-    </select>
+    <sql id="batchColumns">
+        b.id,b.status,b.week_key,b.data_as_of,b.frozen_at,b.published_at,b.stage1_application_id,
+        b.stage2_application_id,b.error_message,b.target_driver_id,b.hdfs_path,b.day_key,b.rule_version
+    </sql>
     <select id="active" resultType="service.rating.DriverSafetyRating$Batch">
-        SELECT b.* FROM driver_safety_rating_control c JOIN driver_safety_rating_batch b ON b.id=c.active_batch_id
+        SELECT <include refid="batchColumns"/> FROM driver_safety_rating_control c JOIN driver_safety_rating_batch b ON b.id=c.active_batch_id
         WHERE c.id=1
     </select>
     <select id="find" resultType="service.rating.DriverSafetyRating$Batch">
-        SELECT * FROM driver_safety_rating_batch WHERE id=#{id}
+        SELECT <include refid="batchColumns"/> FROM driver_safety_rating_batch b WHERE b.id=#{id}
     </select>
-    <select id="hasWeek" resultType="boolean">
-        SELECT EXISTS(SELECT 1 FROM driver_safety_rating_batch WHERE week_key=#{week})
+    <select id="hasDay" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM driver_safety_rating_batch WHERE day_key=#{day})
     </select>
     <insert id="create">
-        INSERT INTO driver_safety_rating_batch(id,status,week_key,data_as_of) VALUES(#{id},'PENDING',#{week},#{at})
+        INSERT INTO driver_safety_rating_batch(id,status,day_key,data_as_of,target_driver_id,rule_version)
+        VALUES(#{id},'PENDING',#{day},#{at},#{driver},#{ruleVersion})
     </insert>
     <update id="setActive">
         UPDATE driver_safety_rating_control SET active_batch_id=#{id} WHERE id=1
@@ -29,24 +31,76 @@
     <sql id="archiveCutoff">
         o.captured_at&lt;=#{cutoff} AND (o.revision=0 OR o.recorded_at&lt;=#{cutoff})
     </sql>
+    <sql id="ratingInputScope">
+        <include refid="archiveCutoff"/>
+        <if test="driver != null">AND o.driver_id=#{driver}</if>
+    </sql>
     <select id="hasPendingArchive" resultType="boolean">
         SELECT EXISTS(SELECT 1 FROM alert_archive_outbox o LEFT JOIN alert_archive_batch b ON b.id=o.batch_id
-        WHERE <include refid="archiveCutoff"/> AND b.synced_at IS NULL)
+        WHERE <include refid="ratingInputScope"/> AND b.synced_at IS NULL)
     </select>
+    <select id="hasPendingFleetArchive" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM alert_archive_outbox o LEFT JOIN alert_archive_batch b ON b.id=o.batch_id
+        WHERE <include refid="ratingInputScope"/> AND b.fleet_synced_at IS NULL)
+    </select>
+
+    <select id="nextRefresh" resultType="long">
+        SELECT q.driver_id FROM driver_safety_rating_refresh q JOIN sys_user u ON u.id=q.driver_id AND u.role='DRIVER'
+        WHERE q.requested_at&lt;=#{cutoff} AND NOT EXISTS (
+            SELECT 1 FROM alert_archive_outbox o LEFT JOIN alert_archive_batch b ON b.id=o.batch_id
+            WHERE o.driver_id=q.driver_id AND <include refid="archiveCutoff"/> AND
+                (b.synced_at IS NULL <if test="fleetLayout">OR b.fleet_synced_at IS NULL</if>)
+        )
+        ORDER BY q.requested_at,q.driver_id LIMIT 1
+    </select>
+
+    <update id="completeRefresh">
+        UPDATE driver_safety_rating_refresh q JOIN driver_safety_rating_roster s
+          ON s.batch_id=#{id} AND s.driver_id=q.driver_id
+        SET q.requested_at=NULL
+        WHERE (q.requested_at IS NULL OR q.requested_at&lt;=#{cutoff})
+          AND NOT EXISTS (SELECT 1 FROM alert_archive_outbox o WHERE o.driver_id=q.driver_id AND o.id&gt;s.input_version)
+    </update>
+    <update id="postponeRefresh">
+        UPDATE driver_safety_rating_refresh SET requested_at=GREATEST(requested_at,#{until})
+        WHERE driver_id=#{driver} AND requested_at IS NOT NULL
+    </update>
+    <insert id="enqueueUnrated">
+        INSERT IGNORE INTO driver_safety_rating_refresh(driver_id,requested_at)
+        SELECT u.id,#{at} FROM sys_user u LEFT JOIN driver_safety_rating_refresh q ON q.driver_id=u.id
+        WHERE u.role='DRIVER' AND u.fleet_id IS NOT NULL AND q.driver_id IS NULL ORDER BY u.id
+    </insert>
+    <insert id="requestForDriver">
+        INSERT INTO driver_safety_rating_refresh(driver_id,requested_at) VALUES(#{driver},#{at})
+        ON DUPLICATE KEY UPDATE requested_at=GREATEST(COALESCE(requested_at,#{at}),#{at})
+    </insert>
+    <select id="ratingOwners" resultType="service.rating.DriverSafetyRating$RatingOwner">
+        SELECT u.id AS driver_id,f.fleet_no,u.username,
+            COALESCE((SELECT MAX(o.id) FROM alert_archive_outbox o WHERE o.driver_id=u.id),0) AS input_version
+        FROM sys_user u JOIN fleet f ON f.id=u.fleet_id WHERE u.role='DRIVER' AND u.id IN
+        <foreach collection="drivers" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+
     <select id="rosterAt" resultType="service.rating.DriverSafetyRating$Roster">
         SELECT u.id AS driver_id,u.create_time AS registered_at,
             EXISTS(SELECT 1 FROM transport_task t WHERE t.driver_id=u.id AND t.status='COMPLETED'
-                AND t.ended_at BETWEEN u.create_time AND #{cutoff}) AS has_driving_history
-        FROM sys_user u WHERE u.role='DRIVER' AND u.create_time&lt;=#{cutoff} ORDER BY u.id
+                AND t.ended_at BETWEEN u.create_time AND #{cutoff}) AS has_driving_history,
+            f.fleet_no,u.username,COALESCE((
+                SELECT MAX(o.id) FROM alert_archive_outbox o JOIN alert_archive_batch b ON b.id=o.batch_id
+                WHERE o.driver_id=u.id AND b.synced_at IS NOT NULL AND <include refid="archiveCutoff"/>
+            ),0) AS input_version
+        FROM sys_user u JOIN fleet f ON f.id=u.fleet_id WHERE u.role='DRIVER' AND u.create_time&lt;=#{cutoff}
+        <if test="driver != null">AND u.id=#{driver}</if>
+        ORDER BY u.id
     </select>
     <select id="archivedFiles" resultType="service.rating.DriverSafetyRating$ArchiveFile">
         SELECT DISTINCT b.id,b.partition_date FROM alert_archive_outbox o JOIN alert_archive_batch b ON b.id=o.batch_id
-        WHERE <include refid="archiveCutoff"/> AND b.synced_at IS NOT NULL ORDER BY b.partition_date,b.id
+        WHERE <include refid="ratingInputScope"/> AND b.synced_at IS NOT NULL ORDER BY b.partition_date,b.id
     </select>
     <insert id="saveRoster">
-        INSERT INTO driver_safety_rating_roster(batch_id,driver_id,registered_at,has_driving_history) VALUES
+        INSERT INTO driver_safety_rating_roster(batch_id,driver_id,registered_at,has_driving_history,fleet_no,username,input_version) VALUES
         <foreach collection="rows" item="r" separator=",">
-            (#{id},#{r.driverId},#{r.registeredAt},#{r.hasDrivingHistory})
+            (#{id},#{r.driverId},#{r.registeredAt},#{r.hasDrivingHistory},#{r.fleetNo},#{r.username},#{r.inputVersion})
         </foreach>
     </insert>
     <insert id="saveFiles">
@@ -55,11 +109,34 @@
             (#{id},#{f.id},#{f.partitionDate})
         </foreach>
     </insert>
+    <sql id="taskEndAtCutoff">
+        CASE WHEN t.status='RUNNING' THEN #{cutoff} ELSE LEAST(t.ended_at,#{cutoff}) END
+    </sql>
+    <select id="taskIntervalsAt" resultType="service.rating.DriverSafetyRating$TaskInterval">
+        SELECT t.id AS task_id,t.driver_id,t.departed_at AS actual_departed_at,
+            <include refid="taskEndAtCutoff"/> AS actual_end_exclusive_at
+        FROM driver_safety_rating_roster r JOIN transport_task t ON t.driver_id=r.driver_id
+        WHERE r.batch_id=#{id} AND t.status IN ('RUNNING','COMPLETED')
+            AND t.departed_at &lt; #{cutoff}
+            AND <include refid="taskEndAtCutoff"/> &gt; t.departed_at
+        ORDER BY t.driver_id,t.departed_at,t.id LIMIT #{limit}
+    </select>
+    <insert id="saveTaskIntervals">
+        INSERT INTO driver_safety_rating_task_interval(batch_id,task_id,driver_id,actual_departed_at,actual_end_exclusive_at) VALUES
+        <foreach collection="rows" item="t" separator=",">
+            (#{id},#{t.taskId},#{t.driverId},#{t.actualDepartedAt},#{t.actualEndExclusiveAt})
+        </foreach>
+    </insert>
+    <select id="loadTaskIntervals" resultType="service.rating.DriverSafetyRating$TaskInterval">
+        SELECT task_id,driver_id,actual_departed_at,actual_end_exclusive_at
+        FROM driver_safety_rating_task_interval WHERE batch_id=#{id}
+        ORDER BY driver_id,actual_departed_at,task_id
+    </select>
     <update id="freeze">
-        UPDATE driver_safety_rating_batch SET frozen_at=#{at} WHERE id=#{id}
+        UPDATE driver_safety_rating_batch SET frozen_at=#{at},hdfs_path=#{path} WHERE id=#{id}
     </update>
     <select id="loadRoster" resultType="service.rating.DriverSafetyRating$Roster">
-        SELECT driver_id,registered_at,has_driving_history FROM driver_safety_rating_roster
+        SELECT driver_id,registered_at,has_driving_history,fleet_no,username,input_version FROM driver_safety_rating_roster
         WHERE batch_id=#{id} ORDER BY driver_id
     </select>
     <select id="loadFiles" resultType="service.rating.DriverSafetyRating$ArchiveFile">
@@ -75,26 +152,10 @@
             stage2_application_id=COALESCE(#{two},stage2_application_id)
         WHERE id=#{id} AND status='RUNNING'
     </update>
-    <insert id="saveResults">
-        INSERT INTO driver_safety_rating_result(batch_id,driver_id,event_count,score,level,has_driving_history) VALUES
-        <foreach collection="rows" item="r" separator=",">
-            (#{id},#{r.driverId},#{r.eventCount},#{r.score},#{r.level},#{r.hasDrivingHistory})
-        </foreach>
-    </insert>
     <update id="published">
         UPDATE driver_safety_rating_batch SET status='PUBLISHED',published_at=#{at} WHERE id=#{id}
-    </update>
-    <update id="setPublished">
-        UPDATE driver_safety_rating_control SET published_batch_id=#{id},active_batch_id=NULL WHERE id=1
     </update>
     <update id="failed">
         UPDATE driver_safety_rating_batch SET status='FAILED',error_message=#{message} WHERE id=#{id}
     </update>
-    <select id="currentRatings" resultType="service.rating.DriverSafetyRating$DriverView">
-        SELECT r.driver_id,r.batch_id,r.score,r.level,b.data_as_of,b.published_at,r.has_driving_history
-        FROM driver_safety_rating_control c JOIN driver_safety_rating_result r ON r.batch_id=c.published_batch_id
-            JOIN driver_safety_rating_batch b ON b.id=r.batch_id
-        WHERE c.id=1 AND b.status='PUBLISHED' AND r.driver_id IN
-        <foreach collection="drivers" item="id" open="(" separator="," close=")">#{id}</foreach>
-    </select>
 </mapper>

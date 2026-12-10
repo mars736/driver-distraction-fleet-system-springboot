@@ -14,7 +14,7 @@ import mapper.FleetMapper;
 import mapper.UserMapper;
 import mapper.WorkforceMapper;
 import org.springframework.dao.DuplicateKeyException;
-import service.rating.DriverSafetyRatingStore;
+import service.rating.HdfsDriverRatings;
 import service.vehicle.DriverVehicleBindingGuard;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -41,7 +41,7 @@ public class DriverService {
     private final DriverVehicleBindingGuard bindings;
     private final PasswordEncoder passwordEncoder;
     private final OperationLogService audit;
-    private final DriverSafetyRatingStore ratings;
+    private final HdfsDriverRatings ratings;
 
     public PageResult<User> list(Long fleetId, String keyword, Integer page, Integer pageSize) {
         int currentPage = (page == null || page < 1) ? 1 : page;
@@ -123,6 +123,9 @@ public class DriverService {
         if (passwordChanged) {
             userMapper.updatePassword(user.getId(), user.getPassword(), existing.getTokenVersion() + 1);
         }
+        if (!Objects.equals(existing.getFleetId(), user.getFleetId()) || !existing.getUsername().equals(user.getUsername())) {
+            ratings.refreshIdentity(user.getId());
+        }
         audit.success(OperationAction.DRIVER_UPDATE, user.getId(), user.getFleetId());
         return userMapper.selectById(user.getId());
     }
@@ -147,10 +150,8 @@ public class DriverService {
         }
         if (vehicleId != null) {
             var at = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
-            var today = at.toLocalDate().atStartOfDay();
-            if (!Boolean.TRUE.equals(user.getEnabled()) || !workforce.punchedOnDuty(id, at)
-                    || workforce.onLeave(id, at) || workforce.restOverlap(id, today, today.plusDays(1))) {
-                throw new BusinessException(409, "司机须启用且在岗才能分配车辆");
+            if (!Boolean.TRUE.equals(user.getEnabled()) || workforce.onLeave(id, at)) {
+                throw new BusinessException(409, "仅可为启用且空闲的司机分配车辆");
             }
         }
         userMapper.updateVehicleId(id, vehicleId);

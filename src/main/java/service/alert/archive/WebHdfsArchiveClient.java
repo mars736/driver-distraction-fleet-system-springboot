@@ -1,5 +1,6 @@
 package service.alert.archive;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
@@ -7,6 +8,7 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -69,6 +71,70 @@ public class WebHdfsArchiveClient {
         publishFile(directory, "batch-" + batch.id() + ".jsonl", lease.token(), payload);
     }
 
+    public void publishAlertBundle(AlertBundlePath path, ArchiveEvent event, String token, byte[] revision)
+            throws IOException, InterruptedException {
+        var metadata = json.createObjectNode();
+        metadata.put("alertId", event.alertId());
+        metadata.put("recognitionId", event.recognitionId());
+        metadata.put("fleetId", event.fleetId());
+        metadata.put("driverId", event.driverId());
+        metadata.put("vehicleId", event.vehicleId());
+        metadata.put("cameraId", event.cameraId());
+        metadata.put("capturedAt", event.capturedAt().toString());
+        publishFile(path.directory(), "alert.json", token, json.writeValueAsBytes(metadata));
+        publishFile(path.directory() + "/revisions", path.revision(event.revision()), token, revision);
+    }
+
+    public void publishBundleVideo(AlertBundlePath path, String token, byte[] payload)
+            throws IOException, InterruptedException {
+        publishFile(path.directory(), "evidence.mp4", token, payload);
+    }
+
+    public byte[] readBundleVideo(AlertBundlePath path, int size) throws IOException, InterruptedException {
+        return readBundleVideo(path.directory(), size);
+    }
+
+    public byte[] readNumericBundleVideo(AlertBundlePath path, int size) throws IOException, InterruptedException {
+        return path.directory().equals(path.legacyDirectory()) ? null : readBundleVideo(path.legacyDirectory(), size);
+    }
+
+    private byte[] readBundleVideo(String directory, int size) throws IOException, InterruptedException {
+        var bytes = readBundleFile(directory + "/evidence.mp4", size);
+        if (bytes != null && bytes.length != size) { throw new IOException("视频证据长度不一致"); }
+        return bytes;
+    }
+
+    public void publishBundleFrame(AlertBundlePath path, int offset, String token, byte[] payload)
+            throws IOException, InterruptedException {
+        publishFile(path.directory() + "/keyframes", AlertBundlePath.frameFile(offset), token, payload);
+    }
+
+    public byte[] readBundleFrame(AlertBundlePath path, int offset) throws IOException, InterruptedException {
+        return readBundleFile(path.directory() + "/keyframes/" + AlertBundlePath.frameFile(offset), 1024 * 1024);
+    }
+
+    public byte[] readNumericBundleFrame(AlertBundlePath path, int offset) throws IOException, InterruptedException {
+        if (path.directory().equals(path.legacyDirectory())) { return null; }
+        return readBundleFile(path.legacyDirectory() + "/keyframes/" + AlertBundlePath.frameFile(offset), 1024 * 1024);
+    }
+
+    public void publishBundleManifest(AlertBundlePath path, String token, byte[] payload)
+            throws IOException, InterruptedException {
+        publishFile(path.directory(), "evidence.json", token, payload);
+    }
+
+    private byte[] readBundleFile(String path, int maxSize) throws IOException, InterruptedException {
+        var status = requestToNameNode("GET", path, "GETFILESTATUS");
+        if (status.statusCode() == 404) { return null; }
+        requireStatus(status.statusCode(), 200, "GETFILESTATUS");
+        var info = json.readTree(status.body()).path("FileStatus");
+        long size = info.path("length").asLong(-1);
+        if (size <= 0 || size > maxSize || !"FILE".equals(info.path("type").asText())) {
+            throw new IOException("证据文件状态或长度无效");
+        }
+        return readFile(path, (int) size);
+    }
+
     public byte[] readAlertBatch(String id, LocalDate date) throws IOException, InterruptedException {
         if (!id.matches("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")) {
             throw new IllegalArgumentException("无效的告警归档批次");
@@ -95,6 +161,13 @@ public class WebHdfsArchiveClient {
         return readFile(path, expectedSize);
     }
 
+    public byte[] readLegacyEvidenceIfPresent(String root, long alertId, LocalDate date, int size)
+            throws IOException, InterruptedException {
+        var bytes = readBundleFile(evidenceDirectory(root, alertId, date) + "/clip.mp4", size);
+        if (bytes != null && bytes.length != size) { throw new IOException("原视频证据长度不一致"); }
+        return bytes;
+    }
+
     private String evidenceDirectory(String root, long alertId, LocalDate date) {
         if (root == null || !root.matches("(?:/[A-Za-z0-9_-]+)+") || alertId <= 0) {
             throw new IllegalArgumentException("HDFS 视频证据目录无效");
@@ -102,36 +175,32 @@ public class WebHdfsArchiveClient {
         return root + "/date=" + date + "/alert-" + alertId;
     }
 
-    public void publishRatingInput(String root, String batchId, String file, byte[] payload)
+    public void publishRatingDocument(String root, String relative, byte[] payload)
             throws IOException, InterruptedException {
-        if (!file.matches("cutoff\\.txt|manifest\\.txt|roster\\.tsv|ready\\.ok")) {
-            throw new IllegalArgumentException("无效的评级输入文件");
-        }
-        publishFile(ratingBatch(root, batchId), file, UUID.randomUUID().toString(), payload);
+        String path = ratingDocument(root, relative);
+        int slash = path.lastIndexOf('/');
+        publishFile(path.substring(0, slash), path.substring(slash + 1), UUID.randomUUID().toString(), payload);
     }
 
-    public byte[] readRatingFile(String root, String batchId, String file, int maxLength)
-            throws IOException, InterruptedException {
-        if (!file.matches("outcome\\.tsv|stage[12]-job\\.txt|attempts/[a-f0-9-]{36}/scores/part-r-00000")) {
-            throw new IllegalArgumentException("无效的评级结果文件");
-        }
-        String path = ratingBatch(root, batchId) + "/" + file;
-        var status = requestToNameNode("GET", path, "GETFILESTATUS");
-        if (status.statusCode() == 404) { return null; }
-        requireStatus(status.statusCode(), 200, "GETFILESTATUS");
-        var info = json.readTree(status.body()).path("FileStatus");
-        long size = info.path("length").asLong(-1);
-        if (size < 0 || size > maxLength || !"FILE".equals(info.path("type").asText())) {
-            throw new IllegalArgumentException("评级结果文件状态或长度无效");
-        }
-        return size == 0 ? new byte[0] : readFile(path, (int) size);
+    public byte[] readRatingDocument(String root, String relative, int limit) throws IOException, InterruptedException {
+        String path = ratingDocument(root, relative);
+        var redirect = requestToNameNode("GET", path, "OPEN&length=" + (limit + 1));
+        if (redirect.statusCode() == 404) { return null; }
+        var location = dataNode(redirect, path);
+        var request = HttpRequest.newBuilder(location).timeout(IO_TIMEOUT).GET().build();
+        var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        requireStatus(response.statusCode(), 200, "OPEN");
+        if (response.body().length > limit) { throw new IOException("评级文件超过大小限制"); }
+        return response.body();
     }
 
-    private String ratingBatch(String root, String batchId) {
-        if (root == null || !root.matches("(?:/[A-Za-z0-9_-]+)+") || !batchId.matches("[a-f0-9-]{36}")) {
-            throw new IllegalArgumentException("评级批次 HDFS 路径无效");
+    private static String ratingDocument(String root, String relative) {
+        if (root == null || !root.matches("(?:/[A-Za-z0-9_-]+)+") || relative == null
+                || !relative.matches("(?:[A-Za-z0-9_~.-]+/)*[A-Za-z0-9_~.-]+")
+                || relative.contains("..")) {
+            throw new IllegalArgumentException("无效的 HDFS 评级文件路径");
         }
-        return root + "/batches/" + batchId;
+        return root + "/" + relative;
     }
 
     private void publishFile(String directory, String fileName, String token, byte[] payload)
@@ -162,11 +231,29 @@ public class WebHdfsArchiveClient {
         if (status.statusCode() == 404) { return false; }
         requireStatus(status.statusCode(), 200, "GETFILESTATUS");
         var info = json.readTree(status.body()).path("FileStatus");
-        if (!"FILE".equals(info.path("type").asText()) || info.path("length").asLong(-1) != payload.length) {
+        long length = info.path("length").asLong(-1);
+        boolean jsonDocument = path.endsWith(".json") || path.endsWith(".jsonl");
+        if (!"FILE".equals(info.path("type").asText()) || length < 0
+                || (length != payload.length && (!jsonDocument || length > Math.max(payload.length * 4L, 4L * 1024 * 1024)))) {
             throw new IOException("HDFS 同名归档文件类型或长度不一致");
         }
-        if (payload.length > 0 && !Arrays.equals(readFile(path, payload.length), payload)) {
+        byte[] existing = length == 0 ? new byte[0] : readFile(path, (int) length);
+        if (!Arrays.equals(existing, payload) && (!jsonDocument || !sameJson(path, existing, payload))) {
             throw new IOException("HDFS 同名归档文件内容不一致");
+        }
+        return true;
+    }
+
+    private boolean sameJson(String path, byte[] existing, byte[] payload) throws IOException {
+        var reader = json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+        if (path.endsWith(".json")) {
+            return Objects.equals(reader.readTree(existing), reader.readTree(payload));
+        }
+        var previous = new String(existing, StandardCharsets.UTF_8).lines().toList();
+        var next = new String(payload, StandardCharsets.UTF_8).lines().toList();
+        if (previous.size() != next.size()) { return false; }
+        for (int i = 0; i < previous.size(); i++) {
+            if (!Objects.equals(reader.readTree(previous.get(i)), reader.readTree(next.get(i)))) { return false; }
         }
         return true;
     }
@@ -184,7 +271,13 @@ public class WebHdfsArchiveClient {
 
     private HttpResponse<byte[]> requestToNameNode(String method, String path, String query)
             throws IOException, InterruptedException {
-        URI uri = nameNode.resolve(REST_PREFIX + path + "?op=" + query + "&user.name=" + encode(user));
+        URI uri;
+        try {
+            String encodedPath = new URI(null, null, REST_PREFIX + path, null).toASCIIString();
+            uri = nameNode.resolve(encodedPath + "?op=" + query + "&user.name=" + encode(user));
+        } catch (URISyntaxException ex) {
+            throw new IOException("HDFS 归档路径无效", ex);
+        }
         var request = HttpRequest.newBuilder(uri).timeout(IO_TIMEOUT)
                 .method(method, HttpRequest.BodyPublishers.noBody()).build();
         return client.send(request, HttpResponse.BodyHandlers.ofByteArray());

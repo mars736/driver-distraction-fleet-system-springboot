@@ -18,6 +18,7 @@ import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import service.operations.DifyDraftService;
+import service.operations.DifyReadService;
 import service.operations.DifyViolationService;
 import service.operations.TransportOrderService;
 
@@ -47,6 +48,7 @@ class DifyAgentApiSecurityTest {
     @MockitoBean JwtUtil jwt;
     @MockitoBean DifyAgentMapper mapper;
     @MockitoBean DifyDraftService drafts;
+    @MockitoBean DifyReadService reads;
     @MockitoBean DifyViolationService violations;
     @MockitoBean TransportOrderService orders;
 
@@ -72,6 +74,19 @@ class DifyAgentApiSecurityTest {
     }
 
     @Test
+    void newCatalogAndFleetCareReadsAreGetOnlyAndRequireTheAgentKey() throws Exception {
+        for (var route : List.of("/catalog", "/certificates/expiring", "/maintenance")) {
+            var request = get(ROOT + route);
+            if (route.equals("/catalog")) { request.param("kind", "FLEET"); }
+            mvc.perform(request).andExpect(status().isUnauthorized());
+            mvc.perform(request.header(AUTHORIZATION, KEY)).andExpect(status().isOk());
+            mvc.perform(post(ROOT + route).header(AUTHORIZATION, KEY)).andExpect(status().isForbidden());
+        }
+        mvc.perform(get(ROOT + "/violations").header(AUTHORIZATION, KEY).param("vehicleId", "0"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void unavailableActorAndMissingDraftCannotWrite() throws Exception {
         mvc.perform(post(ROOT + "/confirm").header(AUTHORIZATION, KEY)
                 .contentType("application/json").content("{}")).andExpect(status().isBadRequest());
@@ -88,12 +103,8 @@ class DifyAgentApiSecurityTest {
         mvc.perform(get(ROOT + "/orders/9/candidates").header(AUTHORIZATION, KEY))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
         mvc.perform(get(ROOT + "/violations").header(AUTHORIZATION, KEY)
-                .param("fleetIds", "5,7").param("driverIds", "8", "9")).andExpect(status().isOk());
-        verify(violations).summary(null, null, null, List.of(5L, 7L), null, List.of(8L, 9L), 10, 1, 20);
-        mvc.perform(post(ROOT + "/shifts/cross-fleet-preview").header(AUTHORIZATION, KEY)
-                .contentType("application/json").content("{\"startDate\":\"2030-06-01\",\"endDate\":\"2030-06-02\","
-                        + "\"fleetQuotas\":[{\"fleetId\":5,\"earlyPerDay\":1,\"latePerDay\":0}]}"))
-                .andExpect(status().isOk());
+                .param("fleetIds", "5,7").param("driverIds", "8", "9").param("vehicleId", "6")).andExpect(status().isOk());
+        verify(violations).summary(null, null, null, List.of(5L, 7L), null, List.of(8L, 9L), 6L, 10, 1, 20);
         mvc.perform(post(ROOT + "/orders/9/assign").header(AUTHORIZATION, KEY))
                 .andExpect(status().isForbidden());
     }

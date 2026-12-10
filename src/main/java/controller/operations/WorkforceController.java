@@ -4,13 +4,11 @@ import common.response.Result;
 import dto.operations.Workforce.*;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import service.operations.WorkforceConflict;
 import service.operations.WorkforceService;
 
-import java.time.LocalDate;
 import java.util.List;
 
 @RestController
@@ -19,39 +17,11 @@ import java.util.List;
 public class WorkforceController {
     private final WorkforceService service;
 
-    @PutMapping("/shifts")
-    public Result<Shift> shift(@Valid @RequestBody ShiftRequest request) { return Result.success(service.saveShift(request)); }
-
-    @GetMapping("/shifts/{id}/history")
-    public Result<List<ShiftRevision>> shiftHistory(@PathVariable long id) {
-        return Result.success(service.shiftHistory(id));
-    }
-
-    @GetMapping("/shifts")
-    public Result<List<ShiftAttendance>> schedule(@RequestParam(required = false) Long driverId,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end) {
-        return Result.success(service.schedule(driverId, start, end));
-    }
-
-    @PostMapping("/attendance/in")
-    public Result<Attendance> clockIn(@Valid @RequestBody Punch request) { return Result.success(service.punch(request, true)); }
-
-    @PostMapping("/attendance/out")
-    public Result<Attendance> clockOut(@Valid @RequestBody Punch request) { return Result.success(service.punch(request, false)); }
-
-    @GetMapping("/attendance/summary")
-    public Result<Totals> totals(@RequestParam(required = false) Long driverId,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end) {
-        return Result.success(service.totals(driverId, start, end));
-    }
-
-    @GetMapping("/on-duty")
-    public Result<List<DutyDriver>> onDuty(@RequestParam(required = false) Long fleetId,
+    @GetMapping("/available-drivers")
+    public Result<List<AvailableDriver>> availableDrivers(@RequestParam(required = false) Long fleetId,
                                           @RequestParam(defaultValue = "1") int page,
                                           @RequestParam(defaultValue = "20") int pageSize) {
-        return Result.success(service.onDuty(fleetId, page, pageSize));
+        return Result.success(service.availableDrivers(fleetId, page, pageSize));
     }
 
     @GetMapping("/status")

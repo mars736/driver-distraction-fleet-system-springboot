@@ -38,20 +38,21 @@ public class DifyViolationService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ViolationSummary summary(LocalDate startDate, LocalDate endDate, Long fleetId, List<Long> fleetIds,
-                                    Long driverId, List<Long> driverIds, int top, int page, int size) {
+                                    Long driverId, List<Long> driverIds, Long vehicleId, int top, int page, int size) {
         admin();
         var at = now();
         var end = endDate == null ? at.toLocalDate().plusDays(1) : endDate;
         var start = startDate == null ? end.minusYears(1) : startDate;
         dateRange(start, end);
+        check(vehicleId == null || vehicleId > 0, 400, "车辆编号必须为正数");
         var scope = new Scope(start.atStartOfDay(), end.atStartOfDay(), idScope(fleetId, fleetIds, 50),
-                idScope(driverId, driverIds, 500));
+                idScope(driverId, driverIds, 500), vehicleId);
         var client = hdfs.getIfAvailable();
         check(client != null, 503, "后端未配置 HDFS 告警归档");
         check(reads.tryAcquire(), 503, "正在统计另一批归档数据，请稍后重试");
         try {
-            var coverage = mapper.archiveCoverage(scope.start(), scope.end(), scope.fleetIds(), scope.driverIds());
-            var files = mapper.archiveFiles(scope.start(), scope.end(), scope.fleetIds(), scope.driverIds(), MAX_FILES + 1);
+            var coverage = mapper.archiveCoverage(scope.start(), scope.end(), scope.fleetIds(), scope.driverIds(), vehicleId);
+            var files = mapper.archiveFiles(scope.start(), scope.end(), scope.fleetIds(), scope.driverIds(), vehicleId, MAX_FILES + 1);
             check(files.size() <= MAX_FILES, 422, "归档文件超过单次统计上限，请缩小日期范围");
             var latest = loadLatest(client, files, scope);
             var confirmed = latest.values().stream().filter(DifyViolationService::confirmed)
@@ -170,11 +171,12 @@ public class DifyViolationService {
                 .toList();
     }
 
-    private record Scope(LocalDateTime start, LocalDateTime end, Set<Long> fleetIds, Set<Long> driverIds) {
+    private record Scope(LocalDateTime start, LocalDateTime end, Set<Long> fleetIds, Set<Long> driverIds, Long vehicleId) {
         boolean contains(ArchiveEvent event) {
             return !event.capturedAt().isBefore(start) && event.capturedAt().isBefore(end) && event.driverId() != null
                     && (fleetIds.isEmpty() || (event.fleetId() != null && fleetIds.contains(event.fleetId())))
-                    && (driverIds.isEmpty() || driverIds.contains(event.driverId()));
+                    && (driverIds.isEmpty() || driverIds.contains(event.driverId()))
+                    && (vehicleId == null || vehicleId == event.vehicleId());
         }
     }
 }

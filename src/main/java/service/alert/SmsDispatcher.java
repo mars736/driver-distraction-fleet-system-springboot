@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 import java.util.Objects;
 
-/** 在告警事务提交后处理短信。模拟发送和真实发送使用不同状态。 */
+/** 在告警事务提交后处理没有持久化发送任务的待发记录。 */
 @Slf4j
 @Service
 @RequiredArgsConstructor

@@ -1,5 +1,6 @@
 package service.rating;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
@@ -12,14 +13,14 @@ import service.alert.archive.WebHdfsArchiveClient;
 import service.rating.DriverSafetyRating.*;
 
 import java.io.IOException;
-import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+
+import static service.rating.DriverSafetyRating.RULE_VERSION;
 
 @Slf4j
 @Component
@@ -32,6 +33,7 @@ public class DriverSafetyRatingWorker {
     private final DriverSafetyRatingProperties properties;
     private final AlertArchiveProperties archive;
     private final WebHdfsArchiveClient hdfs;
+    private final ObjectMapper json;
     private ScheduledExecutorService executor;
 
     @PostConstruct
@@ -44,7 +46,7 @@ public class DriverSafetyRatingWorker {
             thread.setDaemon(true);
             return thread;
         });
-        executor.scheduleWithFixedDelay(this::tick, 10, 15, TimeUnit.SECONDS);
+        executor.scheduleWithFixedDelay(this::tick, 3, 3, TimeUnit.SECONDS);
     }
 
     @PreDestroy
@@ -71,7 +73,7 @@ public class DriverSafetyRatingWorker {
         }
         try {
             if (batch.status() == Status.PENDING) {
-                if (store.freeze(batch, now)) { export(batch); }
+                if (store.freeze(batch, now)) { export(store.get(batch.id())); }
                 return;
             }
             complete(batch, now);
@@ -86,58 +88,53 @@ public class DriverSafetyRatingWorker {
         String manifest = mapper.loadFiles(id).stream().map(file -> archive.getDirectory() + "/date="
                 + file.partitionDate() + "/batch-" + file.id() + ".jsonl").collect(Collectors.joining("\n"));
         String roster = mapper.loadRoster(id).stream().map(driver -> driver.driverId() + "\t" + driver.registeredAt()
-                + "\t" + driver.hasDrivingHistory()).collect(Collectors.joining("\n"));
-        write(id, "manifest.txt", manifest);
-        write(id, "roster.tsv", roster);
-        write(id, "cutoff.txt", batch.dataAsOf().toString());
-        write(id, "ready.ok", "ready");
+                + "\t" + driver.hasDrivingHistory() + "\t" + RatingPaths.component(driver.fleetNo())
+                + "\t" + RatingPaths.component(driver.username()) + "\t" + driver.inputVersion())
+                .collect(Collectors.joining("\n"));
+        String path = batch.hdfsPath();
+        write(path, "source-manifest.txt", manifest);
+        write(path, "roster.tsv", roster);
+        if (RULE_VERSION.equals(batch.ruleVersion())) {
+            String intervals = mapper.loadTaskIntervals(id).stream().map(task -> task.driverId() + "\t"
+                    + task.actualDepartedAt() + "\t" + task.actualEndExclusiveAt()).collect(Collectors.joining("\n"));
+            write(path, "task-intervals.tsv", intervals);
+        }
+        write(path, "request.json", """
+                {"batchId":"%s","dataAsOf":"%s","ruleVersion":"%s","scope":"%s"}"""
+                .formatted(id, batch.dataAsOf(), batch.ruleVersion(), batch.targetDriverId() == null ? "FULL" : "DRIVER"));
+        write(path, "ready.ok", "ready");
         mapper.running(id);
     }
 
     private void complete(Batch batch, LocalDateTime now) throws IOException, InterruptedException {
         String id = batch.id();
-        String outcome = read(id, "outcome.tsv", 512);
+        String path = batch.hdfsPath();
+        if (path == null) {
+            store.fail(id, "旧版批次需使用新格式重新发起");
+            return;
+        }
+        String outcome = read(path, "outcome.json", 1024);
         if (outcome == null) {
-            String one = application(read(id, "stage1-job.txt", 128));
-            String two = application(read(id, "stage2-job.txt", 128));
+            String one = application(read(path, "stage1-job.txt", 128));
+            String two = application(read(path, "stage2-job.txt", 128));
             if (one != null || two != null) { mapper.progress(id, one, two); }
             return;
         }
-        String[] row = outcome.strip().split("\t", -1);
-        if (row.length != 4 || !row[1].matches("[a-f0-9-]{36}")) {
+        var row = json.readTree(outcome);
+        if (!row.path("attempt").asText().matches("attempt-[0-9]{3,}")) {
             throw new IllegalArgumentException("作业状态文件格式无效");
         }
-        String one = application(row[2]);
-        String two = application(row[3]);
-        if ("FAILED".equals(row[0])) {
+        String one = application(row.path("stage1ApplicationId").asText());
+        String two = application(row.path("stage2ApplicationId").asText());
+        if ("FAILED".equals(row.path("status").asText())) {
             mapper.progress(id, one, two);
             store.fail(id, "YARN 评级作业失败，请按作业 ID 检查日志后手动重算");
             return;
         }
-        if (!"SUCCEEDED".equals(row[0]) || one == null || two == null) {
+        if (!"SUCCEEDED".equals(row.path("status").asText()) || one == null || two == null) {
             throw new IllegalArgumentException("作业成功状态或作业 ID 缺失");
         }
-        String scores = read(id, "attempts/" + row[1] + "/scores/part-r-00000", MAX_DATA_BYTES);
-        if (scores == null) { throw new IllegalArgumentException("已完成的评级批次缺少结果文件"); }
-        List<Result> rows = scores.lines().map(DriverSafetyRatingWorker::parseResult).toList();
-        store.publish(id, rows, one, two, now);
-    }
-
-    static Result parseResult(String text) {
-        String[] row = text.split("\t", -1);
-        if (row.length != 5 || !row[2].matches("[0-9]{1,3}\\.[0-9]")
-                || (!"true".equals(row[4]) && !"false".equals(row[4]))) {
-            throw new IllegalArgumentException("评级记录字段格式无效");
-        }
-        long driver = Long.parseLong(row[0]);
-        long events = Long.parseLong(row[1]);
-        BigDecimal score = new BigDecimal(row[2]);
-        var level = Level.valueOf(row[3]);
-        if (driver <= 0 || events < 0 || score.compareTo(BigDecimal.valueOf(100)) > 0 || Level.of(score) != level
-                || (events == 0 && score.compareTo(BigDecimal.valueOf(100)) != 0)) {
-            throw new IllegalArgumentException("评级记录分数、等级或数量不一致");
-        }
-        return new Result(driver, events, score, level, Boolean.parseBoolean(row[4]));
+        store.publish(id, one, two, now);
     }
 
     private static String application(String raw) {
@@ -150,11 +147,11 @@ public class DriverSafetyRatingWorker {
     private void write(String id, String name, String content) throws IOException, InterruptedException {
         byte[] payload = (content.isEmpty() ? content : content + "\n").getBytes(StandardCharsets.UTF_8);
         if (payload.length > MAX_DATA_BYTES) { throw new IllegalArgumentException("单个评级快照文件超限"); }
-        hdfs.publishRatingInput(properties.getDirectory(), id, name, payload);
+        hdfs.publishRatingDocument(properties.getDirectory(), id + "/" + name, payload);
     }
 
     private String read(String id, String name, int limit) throws IOException, InterruptedException {
-        byte[] bytes = hdfs.readRatingFile(properties.getDirectory(), id, name, limit);
+        byte[] bytes = hdfs.readRatingDocument(properties.getDirectory(), id + "/" + name, limit);
         return bytes == null ? null : new String(bytes, StandardCharsets.UTF_8);
     }
 }
