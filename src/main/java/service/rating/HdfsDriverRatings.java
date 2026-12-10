@@ -1,6 +1,7 @@
 package service.rating;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import common.exception.BusinessException;
 import entity.User;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
@@ -9,6 +10,7 @@ import mapper.DriverSafetyRatingMapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import service.alert.archive.WebHdfsArchiveClient;
+import service.rating.DriverSafetyRating.MySafetyRatingView;
 import service.rating.DriverSafetyRating.PublishedRating;
 import service.rating.DriverSafetyRating.RatingOwner;
 import service.rating.DriverSafetyRating.SafetyRatingView;
@@ -21,6 +23,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
+
+import static service.rating.DriverSafetyRating.LEGACY_RULE_VERSION;
+import static service.rating.DriverSafetyRating.RULE_VERSION;
 
 @Slf4j
 @Service
@@ -65,9 +70,21 @@ public class HdfsDriverRatings {
         return mapper.ratingOwners(List.of(driverId)).stream().findFirst().map(this::current).orElse(null);
     }
 
+    public MySafetyRatingView mine(long driverId) {
+        if (!properties.isEnabled()) { return null; }
+        return mapper.ratingOwners(List.of(driverId)).stream().findFirst()
+                .map(owner -> current(owner, true))
+                .map(reading -> reading.rating().myView(reading.updating()))
+                .orElse(null);
+    }
+
     private Reading current(RatingOwner owner) {
-        String directory = "drivers/" + RatingPaths.component(owner.fleetNo()) + "/" + RatingPaths.component(owner.username());
+        return current(owner, false);
+    }
+
+    private Reading current(RatingOwner owner, boolean mustRead) {
         try {
+            String directory = "drivers/" + RatingPaths.component(owner.fleetNo()) + "/" + RatingPaths.component(owner.username());
             var document = read(directory + "/current.json", PublishedRating.class);
             if (document == null) { return null; }
             if (document.driverId() != owner.driverId() || !owner.fleetNo().equals(document.fleetNo())
@@ -76,14 +93,23 @@ public class HdfsDriverRatings {
                     || document.publishedAt() == null || document.score().signum() < 0
                     || document.score().compareTo(BigDecimal.valueOf(100)) > 0
                     || document.historyPath() == null || !document.historyPath().startsWith(directory + "/history/")
-                    || !DriverSafetyRating.RULE_VERSION.equals(document.ruleVersion())) {
+                    || !validRule(document)) {
                 throw new IOException("评级结果身份或字段无效");
             }
             return new Reading(document, document.inputVersion() < owner.inputVersion());
         } catch (IOException | IllegalArgumentException ex) {
             log.warn("无法读取司机长期评级，driverId={}，异常类型={}", owner.driverId(), ex.getClass().getSimpleName());
+            if (mustRead) { throw new BusinessException(503, "长期安全评级暂不可用，请稍后重试"); }
             return null;
         }
+    }
+
+    private static boolean validRule(PublishedRating document) {
+        if (LEGACY_RULE_VERSION.equals(document.ruleVersion())) { return true; }
+        Integer bonus = document.safeDrivingBonus();
+        Integer progress = document.safeDrivingProgress();
+        return RULE_VERSION.equals(document.ruleVersion()) && bonus != null && bonus >= 0 && bonus <= 10
+                && progress != null && progress >= 0 && progress <= 4;
     }
 
     public SafetyRatingView history(String path) {
@@ -97,12 +123,15 @@ public class HdfsDriverRatings {
 
     private <T> T read(String path, Class<T> type) throws IOException {
         WebHdfsArchiveClient client = hdfs.getIfAvailable();
-        if (client == null) { return null; }
+        if (client == null) { throw new IOException("长期评级存储未连接"); }
         try {
             byte[] data = client.readRatingDocument(properties.getDirectory(), path, LIMIT);
-            return data == null ? null : json.readerFor(type)
+            if (data == null) { return null; }
+            T document = json.readerFor(type)
                     .without(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                     .readValue(data);
+            if (document == null) { throw new IOException("长期评级文档内容无效"); }
+            return document;
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IOException("评级读取被中断", ex);

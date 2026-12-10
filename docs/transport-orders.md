@@ -1,6 +1,6 @@
 # 运输订单与派单联调
 
-本批后端支持管理员先登记订单，再指定司机及其已绑定车辆。订单派发后生成运输任务，司机 App 沿用原任务接口完成报到。初次部署旧库时按 README 执行订单和长期评级迁移，再执行 `src/main/resources/db/migrations/20261128_transport_dispatch_rating.sql`。接口响应使用现有 `Result` 包装。
+管理员先登记订单，再指定司机及其已绑定车辆。订单派发后生成运输任务，司机 App 沿用原任务接口完成报到。已有库按 README 顺序执行订单和长期评级迁移。派单时的评级快照存入 HDFS，对应的路径记录在 `transport_task_rating_reference`。接口响应使用 `Result` 包装。
 
 ## 管理员 Web
 

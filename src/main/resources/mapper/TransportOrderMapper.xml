@@ -116,15 +116,6 @@
         FROM transport_task_rating_reference r JOIN transport_task t ON t.id=r.task_id
         WHERE t.transport_order_id=#{orderId}
     </select>
-    <select id="legacyDispatchRatings" resultType="dto.operations.TransportOrders$DispatchRatingRow">
-        SELECT r.task_id,r.batch_id,r.score,r.level,r.data_as_of,r.published_at,r.has_driving_history
-        FROM transport_task_dispatch_rating r LEFT JOIN transport_task_rating_reference ref ON ref.task_id=r.task_id
-        WHERE ref.task_id IS NULL ORDER BY r.task_id LIMIT 20
-    </select>
-    <insert id="registerLegacyDispatchRating">
-        INSERT IGNORE INTO transport_task_rating_reference(task_id,hdfs_path)
-        SELECT id,#{path} FROM transport_task WHERE id=#{taskId}
-    </insert>
     <select id="dispatchFleets" resultType="long">
         SELECT fleet_id FROM transport_order_dispatch_fleet WHERE order_id=#{orderId} ORDER BY fleet_id
     </select>

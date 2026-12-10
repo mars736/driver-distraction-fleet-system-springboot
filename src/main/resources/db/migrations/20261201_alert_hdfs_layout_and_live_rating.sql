@@ -21,6 +21,5 @@ CREATE TABLE IF NOT EXISTS alert_archive_bundle (
 CREATE TABLE IF NOT EXISTS driver_safety_rating_refresh (
     driver_id BIGINT PRIMARY KEY,
     requested_at DATETIME(3) NULL,
-    current_batch_id CHAR(36) NULL,
     KEY idx_driver_rating_refresh (requested_at, driver_id)
 );

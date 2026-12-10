@@ -88,9 +88,9 @@ class DifyAgentDomainTest {
         var capturedAt = date.atTime(9, 0);
         var sync = end.atStartOfDay();
         var file = new ArchiveFile("6fb25de8-fc80-4b4e-95ed-2f34ef42d449", end, sync);
-        when(mapper.archiveCoverage(date.atStartOfDay(), end.atStartOfDay(), Set.of(5L), Set.of()))
+        when(mapper.archiveCoverage(date.atStartOfDay(), end.atStartOfDay(), Set.of(5L), Set.of(), null))
                 .thenReturn(new ArchiveCoverage(sync, 0, true));
-        when(mapper.archiveFiles(date.atStartOfDay(), end.atStartOfDay(), Set.of(5L), Set.of(), 2001)).thenReturn(List.of(file));
+        when(mapper.archiveFiles(date.atStartOfDay(), end.atStartOfDay(), Set.of(5L), Set.of(), null, 2001)).thenReturn(List.of(file));
         var initial = new ArchiveEvent(1, 1, 11, 3L, 5, 5L, null, capturedAt, "SMS_ALERT", "c1", "CONFIRMED",
                 Source.DIRECT_REVIEW, capturedAt);
         var revoked = new ArchiveEvent(1, 2, 11, 3L, 5, 5L, null, capturedAt, "SMS_ALERT", "c1", "REVOKED",
@@ -101,7 +101,7 @@ class DifyAgentDomainTest {
                 + json.writeValueAsString(confirmed) + "\n";
         when(client.readAlertBatch(file.id(), end)).thenReturn(lines.getBytes(StandardCharsets.UTF_8));
         when(mapper.driverLabels(Set.of(7L))).thenReturn(List.of(new DriverLabel(7, "测试司机")));
-        var summary = new DifyViolationService(mapper, provider, json).summary(date, end, 5L, null, null, null, 10, 1, 20);
+        var summary = new DifyViolationService(mapper, provider, json).summary(date, end, 5L, null, null, null, null, 10, 1, 20);
         assertThat(summary.total()).isEqualTo(1);
         assertThat(summary.byMonth()).containsExactly(new Bucket("2026-01", 1), new Bucket("2026-02", 0));
         assertThat(summary.byBehavior()).containsExactly(new Bucket("UNCLASSIFIED", 1));
@@ -193,9 +193,9 @@ class DifyAgentDomainTest {
         var file = new ArchiveFile("6fb25de8-fc80-4b4e-95ed-2f34ef42d449", month, at);
         var fleetIds = Set.of(5L, 7L);
         var driverIds = Set.of(19L, 20L);
-        when(mapper.archiveFiles(month.atStartOfDay(), next.atStartOfDay(), fleetIds, driverIds, 2001))
+        when(mapper.archiveFiles(month.atStartOfDay(), next.atStartOfDay(), fleetIds, driverIds, null, 2001))
                 .thenReturn(List.of(file));
-        when(mapper.archiveCoverage(month.atStartOfDay(), next.atStartOfDay(), fleetIds, driverIds))
+        when(mapper.archiveCoverage(month.atStartOfDay(), next.atStartOfDay(), fleetIds, driverIds, null))
                 .thenReturn(new ArchiveCoverage(at, 0, true));
         var first = new ArchiveEvent(1, 1, 11, 19L, 5, 5L, null, at, "SMS_ALERT", "c1", "CONFIRMED",
                 Source.DIRECT_REVIEW, at);
@@ -207,11 +207,11 @@ class DifyAgentDomainTest {
                 + json.writeValueAsString(second) + "\n" + json.writeValueAsString(outside)).getBytes(StandardCharsets.UTF_8));
         when(mapper.fleetNames(fleetIds)).thenReturn(List.of(new FleetOption(5, "F5", "一队"), new FleetOption(7, "F7", "二队")));
         var service = new DifyViolationService(mapper, provider, json);
-        var summary = service.summary(month, next, null, List.of(5L, 7L), null, List.of(19L, 20L), 10, 1, 20);
+        var summary = service.summary(month, next, null, List.of(5L, 7L), null, List.of(19L, 20L), null, 10, 1, 20);
         assertThat(summary.total()).isEqualTo(2);
         assertThat(summary.topDrivers()).containsExactly(new DriverCount(19, null, 2));
         assertThat(summary.byFleet()).extracting(FleetViolationCount::count).containsExactly(1L, 1L);
-        assertThatThrownBy(() -> service.summary(month, next, 5L, List.of(7L), null, null, 10, 1, 20))
+        assertThatThrownBy(() -> service.summary(month, next, 5L, List.of(7L), null, null, null, 10, 1, 20))
                 .hasMessageContaining("不能同时");
     }
 

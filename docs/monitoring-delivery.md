@@ -2,7 +2,7 @@
 
 ## 数据库升级
 
-最新主分支的已有库依次执行 `20261121_vehicle_offline_notice.sql`、`20261122_operation_log.sql`、`20261122_sms_delivery.sql`。脚本位于 `src/main/resources/db/migrations/`。新库执行完整 `schema.sql`。模拟短信也要建好短信任务表，以便识别只属于真实通道的任务。
+已有库按 README 的顺序升级。车辆离线通知使用 `20261126_vehicle_live_monitoring.sql` 建立的 `vehicle_task_offline_notice`。操作日志和短信分别使用 `20261122_operation_log.sql` 和 `20261122_sms_delivery.sql`。新库执行完整 `schema.sql`。模拟短信也要建好短信任务表，以便识别只属于真实通道的任务。
 
 ## 车辆定位和摄像头
 

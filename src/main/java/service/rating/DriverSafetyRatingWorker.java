@@ -6,7 +6,6 @@ import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import mapper.DriverSafetyRatingMapper;
-import mapper.TransportOrderMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import service.alert.archive.AlertArchiveProperties;
@@ -35,7 +34,6 @@ public class DriverSafetyRatingWorker {
     private final AlertArchiveProperties archive;
     private final WebHdfsArchiveClient hdfs;
     private final ObjectMapper json;
-    private final TransportOrderMapper orders;
     private ScheduledExecutorService executor;
 
     @PostConstruct
@@ -59,19 +57,10 @@ public class DriverSafetyRatingWorker {
     private void tick() {
         try {
             runOnce(DriverSafetyRatingStore.now());
-            migrateDispatchHistory();
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
         } catch (IOException | RuntimeException ex) {
             log.warn("长期安全评级任务等待下一轮，异常类型={}", ex.getClass().getSimpleName());
-        }
-    }
-
-    void migrateDispatchHistory() throws IOException, InterruptedException {
-        for (var row : orders.legacyDispatchRatings()) {
-            String path = "dispatch-history/legacy/task-" + String.format(java.util.Locale.ROOT, "%08d", row.taskId()) + ".json";
-            hdfs.publishRatingDocument(properties.getDirectory(), path, json.writeValueAsBytes(row.rating()));
-            orders.registerLegacyDispatchRating(row.taskId(), path);
         }
     }
 
@@ -105,9 +94,14 @@ public class DriverSafetyRatingWorker {
         String path = batch.hdfsPath();
         write(path, "source-manifest.txt", manifest);
         write(path, "roster.tsv", roster);
+        if (RULE_VERSION.equals(batch.ruleVersion())) {
+            String intervals = mapper.loadTaskIntervals(id).stream().map(task -> task.driverId() + "\t"
+                    + task.actualDepartedAt() + "\t" + task.actualEndExclusiveAt()).collect(Collectors.joining("\n"));
+            write(path, "task-intervals.tsv", intervals);
+        }
         write(path, "request.json", """
                 {"batchId":"%s","dataAsOf":"%s","ruleVersion":"%s","scope":"%s"}"""
-                .formatted(id, batch.dataAsOf(), RULE_VERSION, batch.targetDriverId() == null ? "FULL" : "DRIVER"));
+                .formatted(id, batch.dataAsOf(), batch.ruleVersion(), batch.targetDriverId() == null ? "FULL" : "DRIVER"));
         write(path, "ready.ok", "ready");
         mapper.running(id);
     }

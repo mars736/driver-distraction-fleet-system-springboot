@@ -87,7 +87,6 @@
         WHERE EXISTS(SELECT 1 FROM vehicle_telemetry WHERE vehicle_id=#{id})
            OR EXISTS(SELECT 1 FROM vehicle WHERE id=#{id} AND (gps_last_telemetry_id IS NOT NULL OR gps_total_km &gt; 0))
            OR EXISTS(SELECT 1 FROM vehicle_task_offline_notice WHERE vehicle_id=#{id})
-           OR EXISTS(SELECT 1 FROM vehicle_offline_notice WHERE vehicle_id=#{id})
            OR EXISTS(SELECT 1 FROM vehicle_stopped_motion_check WHERE vehicle_id=#{id})
            OR EXISTS(SELECT 1 FROM vehicle_stopped_motion_state WHERE vehicle_id=#{id})
         UNION ALL

@@ -414,7 +414,7 @@ class FleetOperationsIntegrationTest {
     private void setDispatchRating(String batch, String score, DriverSafetyRating.Level level, boolean updating) {
         String path = "sample/history/" + batch + ".json";
         var document = new DriverSafetyRating.PublishedRating(driver, key, "D", batch, new BigDecimal(score), level,
-                now, now, true, 1, 1, DriverSafetyRating.RULE_VERSION, path);
+                now, now, true, 1, 1, DriverSafetyRating.LEGACY_RULE_VERSION, path, null, null);
         var reading = new HdfsDriverRatings.Reading(document, updating);
         when(ratings.current(driver)).thenReturn(reading);
         when(ratings.current(org.mockito.ArgumentMatchers.argThat(ids -> ids != null && ids.contains(driver))))

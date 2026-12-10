@@ -62,9 +62,15 @@ class OpenApiExportTest {
         for (String retired : Set.of("/api/operations/workforce/shifts", "/api/operations/workforce/attendance/in",
                 "/api/operations/workforce/attendance/out", "/api/operations/workforce/attendance/summary",
                 "/api/agent/v1/shifts/preview", "/api/agent/v1/shifts/cross-fleet-preview",
-                "/api/operations/certificates", "/api/operations/reminders", "/api/operations/fleet/fuel/{id}")) {
+                "/api/operations/certificates", "/api/operations/reminders", "/api/operations/fleet/fuel/{id}",
+                "/api/operations/violation-dispatch/orders/{id}/legacy-revocation-note")) {
             assertThat(operations.has(retired)).as(retired).isFalse();
         }
+        assertThat(operations.path("/api/operations/violation-dispatch/orders/{id}/revocation-wrapup").has("post")).isTrue();
+        assertThat(spec.at("/components/schemas/WorkOrderDetail/properties")
+                .has("legacyRevocationNeedsReview")).isFalse();
+        assertThat(spec.at("/components/schemas/WorkOrderDetail/properties")
+                .has("legacyRevocationNote")).isFalse();
         assertThat(operations.path("/api/operations/fleet-care/plans/{vehicleId}").has("put")).isTrue();
         assertThat(operations.path("/api/operations/fleet-care/certificate-images/{id}").path("get")
                 .at("/responses/200/content/image~1png/schema/format").asText()).isEqualTo("binary");

@@ -21,10 +21,9 @@ public interface DriverSafetyRatingMapper {
     Integer lockControl();
     Batch active();
     Batch find(@Param("id") String id);
-    boolean hasWeek(@Param("week") LocalDate week);
-    boolean hasHdfsFullBatch();
-    int create(@Param("id") String id, @Param("at") LocalDateTime at, @Param("week") LocalDate week,
-               @Param("driver") Long driver);
+    boolean hasDay(@Param("day") LocalDate day);
+    int create(@Param("id") String id, @Param("at") LocalDateTime at, @Param("day") LocalDate day,
+               @Param("driver") Long driver, @Param("ruleVersion") String ruleVersion);
     void setActive(@Param("id") String id);
     boolean backfillComplete();
     boolean hasPendingArchive(@Param("cutoff") LocalDateTime cutoff, @Param("driver") Long driver);
@@ -32,6 +31,10 @@ public interface DriverSafetyRatingMapper {
     List<ArchiveFile> archivedFiles(@Param("cutoff") LocalDateTime cutoff, @Param("driver") Long driver);
     void saveRoster(@Param("id") String id, @Param("rows") List<Roster> rows);
     void saveFiles(@Param("id") String id, @Param("rows") List<ArchiveFile> files);
+    List<TaskInterval> taskIntervalsAt(@Param("id") String id, @Param("cutoff") LocalDateTime cutoff,
+                                       @Param("limit") int limit);
+    void saveTaskIntervals(@Param("id") String id, @Param("rows") List<TaskInterval> rows);
+    List<TaskInterval> loadTaskIntervals(@Param("id") String id);
     void freeze(@Param("id") String id, @Param("at") LocalDateTime at, @Param("path") String path);
     List<Roster> loadRoster(@Param("id") String id);
     List<ArchiveFile> loadFiles(@Param("id") String id);

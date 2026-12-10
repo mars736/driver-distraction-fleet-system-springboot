@@ -4,23 +4,23 @@
     <select id="lockControl" resultType="int">
         SELECT id FROM driver_safety_rating_control WHERE id=1 FOR UPDATE
     </select>
+    <sql id="batchColumns">
+        b.id,b.status,b.week_key,b.data_as_of,b.frozen_at,b.published_at,b.stage1_application_id,
+        b.stage2_application_id,b.error_message,b.target_driver_id,b.hdfs_path,b.day_key,b.rule_version
+    </sql>
     <select id="active" resultType="service.rating.DriverSafetyRating$Batch">
-        SELECT b.* FROM driver_safety_rating_control c JOIN driver_safety_rating_batch b ON b.id=c.active_batch_id
+        SELECT <include refid="batchColumns"/> FROM driver_safety_rating_control c JOIN driver_safety_rating_batch b ON b.id=c.active_batch_id
         WHERE c.id=1
     </select>
     <select id="find" resultType="service.rating.DriverSafetyRating$Batch">
-        SELECT * FROM driver_safety_rating_batch WHERE id=#{id}
+        SELECT <include refid="batchColumns"/> FROM driver_safety_rating_batch b WHERE b.id=#{id}
     </select>
-    <select id="hasWeek" resultType="boolean">
-        SELECT EXISTS(SELECT 1 FROM driver_safety_rating_batch WHERE week_key=#{week})
-    </select>
-    <select id="hasHdfsFullBatch" resultType="boolean">
-        SELECT EXISTS(SELECT 1 FROM driver_safety_rating_batch
-                      WHERE target_driver_id IS NULL AND hdfs_path IS NOT NULL)
+    <select id="hasDay" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM driver_safety_rating_batch WHERE day_key=#{day})
     </select>
     <insert id="create">
-        INSERT INTO driver_safety_rating_batch(id,status,week_key,data_as_of,target_driver_id)
-        VALUES(#{id},'PENDING',#{week},#{at},#{driver})
+        INSERT INTO driver_safety_rating_batch(id,status,day_key,data_as_of,target_driver_id,rule_version)
+        VALUES(#{id},'PENDING',#{day},#{at},#{driver},#{ruleVersion})
     </insert>
     <update id="setActive">
         UPDATE driver_safety_rating_control SET active_batch_id=#{id} WHERE id=1
@@ -57,7 +57,7 @@
     <update id="completeRefresh">
         UPDATE driver_safety_rating_refresh q JOIN driver_safety_rating_roster s
           ON s.batch_id=#{id} AND s.driver_id=q.driver_id
-        SET q.requested_at=NULL,q.current_batch_id=#{id}
+        SET q.requested_at=NULL
         WHERE (q.requested_at IS NULL OR q.requested_at&lt;=#{cutoff})
           AND NOT EXISTS (SELECT 1 FROM alert_archive_outbox o WHERE o.driver_id=q.driver_id AND o.id&gt;s.input_version)
     </update>
@@ -109,6 +109,29 @@
             (#{id},#{f.id},#{f.partitionDate})
         </foreach>
     </insert>
+    <sql id="taskEndAtCutoff">
+        CASE WHEN t.status='RUNNING' THEN #{cutoff} ELSE LEAST(t.ended_at,#{cutoff}) END
+    </sql>
+    <select id="taskIntervalsAt" resultType="service.rating.DriverSafetyRating$TaskInterval">
+        SELECT t.id AS task_id,t.driver_id,t.departed_at AS actual_departed_at,
+            <include refid="taskEndAtCutoff"/> AS actual_end_exclusive_at
+        FROM driver_safety_rating_roster r JOIN transport_task t ON t.driver_id=r.driver_id
+        WHERE r.batch_id=#{id} AND t.status IN ('RUNNING','COMPLETED')
+            AND t.departed_at &lt; #{cutoff}
+            AND <include refid="taskEndAtCutoff"/> &gt; t.departed_at
+        ORDER BY t.driver_id,t.departed_at,t.id LIMIT #{limit}
+    </select>
+    <insert id="saveTaskIntervals">
+        INSERT INTO driver_safety_rating_task_interval(batch_id,task_id,driver_id,actual_departed_at,actual_end_exclusive_at) VALUES
+        <foreach collection="rows" item="t" separator=",">
+            (#{id},#{t.taskId},#{t.driverId},#{t.actualDepartedAt},#{t.actualEndExclusiveAt})
+        </foreach>
+    </insert>
+    <select id="loadTaskIntervals" resultType="service.rating.DriverSafetyRating$TaskInterval">
+        SELECT task_id,driver_id,actual_departed_at,actual_end_exclusive_at
+        FROM driver_safety_rating_task_interval WHERE batch_id=#{id}
+        ORDER BY driver_id,actual_departed_at,task_id
+    </select>
     <update id="freeze">
         UPDATE driver_safety_rating_batch SET frozen_at=#{at},hdfs_path=#{path} WHERE id=#{id}
     </update>

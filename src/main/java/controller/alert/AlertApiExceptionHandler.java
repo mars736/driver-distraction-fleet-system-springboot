@@ -29,7 +29,7 @@ import java.io.IOException;
 /** 为业务接口保留实际 HTTP 状态码和统一错误正文。 */
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice(assignableTypes = {AlertQueryController.class, AlertReviewController.class,
-        AppealController.class, AlertLiveController.class, AlertReportController.class,
+        AppealController.class, AlertLiveController.class, AlertReportController.class, AlertRuleConfigurationController.class,
         DriverScoreController.class, VehicleTelemetryController.class, VehicleLiveStatusController.class,
         OperationLogController.class, WorkforceController.class, FleetCareController.class,
         ViolationDispatchController.class, CameraController.class,

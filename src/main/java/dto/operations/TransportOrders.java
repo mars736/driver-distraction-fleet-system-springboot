@@ -6,10 +6,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
-import service.rating.DriverSafetyRating.Level;
 import service.rating.DriverSafetyRating.SafetyRatingView;
 
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -81,13 +79,6 @@ public final class TransportOrders {
 
     public record CandidateFilter(LocalDateTime startsAt, LocalDateTime endsAt, Requirement requirement,
                                   List<Long> fleetIds, boolean allDispatchFleets, Long driverId, boolean rankByRating) { }
-
-    public record DispatchRatingRow(long taskId, String batchId, BigDecimal score, Level level,
-                                    LocalDateTime dataAsOf, LocalDateTime publishedAt, boolean hasDrivingHistory) {
-        public SafetyRatingView rating() {
-            return new SafetyRatingView(batchId, score, level, dataAsOf, publishedAt, hasDrivingHistory);
-        }
-    }
 
     public record DispatchRatingReference(long taskId, String hdfsPath) { }
 

@@ -26,19 +26,21 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 public final class DriverSafetyRatingJob extends Configured implements Tool {
@@ -48,7 +50,9 @@ public final class DriverSafetyRatingJob extends Configured implements Tool {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String CUTOFF = "fleet.rating.cutoff";
     private static final String ROSTER = "fleet.rating.roster";
-    private static final String RULE = "lifetime-decay-v1";
+    private static final String RULE_KEY = "fleet.rating.rule";
+    private static final String RULE_V1 = "lifetime-decay-v1";
+    private static final String RULE_V2 = "lifetime-decay-v2";
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HHmmss-SSS", Locale.ROOT);
 
     public static void main(String[] args) throws Exception {
@@ -81,13 +85,19 @@ public final class DriverSafetyRatingJob extends Configured implements Tool {
         try {
             JsonNode request = JSON.readTree(single(fs, new Path(batch, "request.json")));
             String batchId = request.path("batchId").asText();
-            if (!batchId.matches("[a-f0-9-]{36}") || !RULE.equals(request.path("ruleVersion").asText())) {
+            String rule = request.path("ruleVersion").asText();
+            if (!batchId.matches("[a-f0-9-]{36}") || !(RULE_V1.equals(rule) || RULE_V2.equals(rule))) {
                 throw new IOException("Invalid rating request");
             }
             LocalDateTime cutoff = time(request, "dataAsOf");
             Path roster = new Path(batch, "roster.tsv");
+            Path taskIntervals = new Path(batch, "task-intervals.tsv");
+            if (RULE_V2.equals(rule) && !fs.getFileStatus(taskIntervals).isFile()) {
+                throw new IOException("Invalid frozen task intervals");
+            }
             getConf().set(CUTOFF, cutoff.toString());
             getConf().set(ROSTER, roster.toString());
+            getConf().set(RULE_KEY, rule);
             Path latest = new Path(work, "eligible-alerts");
             Path scores = new Path(work, "scores");
             Path manifest = new Path(batch, "manifest.txt");
@@ -121,12 +131,15 @@ public final class DriverSafetyRatingJob extends Configured implements Tool {
             Job second = job("Fleet driver lifetime safety rating", RatingReducer.class);
             MultipleInputs.addInputPath(second, roster, TextInputFormat.class, RosterMapper.class);
             MultipleInputs.addInputPath(second, new Path(latest, "part-r-00000"), TextInputFormat.class, ViolationMapper.class);
+            if (RULE_V2.equals(rule)) {
+                MultipleInputs.addInputPath(second, taskIntervals, TextInputFormat.class, TaskIntervalMapper.class);
+            }
             FileOutputFormat.setOutputPath(second, scores);
             second.submit();
             secondId = applicationId(second);
             replace(fs, filesys, new Path(batch, "stage2-job.txt"), secondId);
             if (!second.waitForCompletion(true)) { throw new IOException("Driver-rating job failed"); }
-            publishRatings(fs, filesys, root, scores, drivers, cutoff, batchId);
+            publishRatings(fs, filesys, root, scores, drivers, cutoff, batchId, rule);
             outcome(fs, batch, "SUCCEEDED", attempt, firstId, secondId, "");
             return 0;
         } catch (Exception ex) {
@@ -150,6 +163,8 @@ public final class DriverSafetyRatingJob extends Configured implements Tool {
     public static final class AlertMapper extends Mapper<LongWritable, Text, LongWritable, Text> {
         @Override
         protected void map(LongWritable offset, Text value, Context ctx) throws IOException, InterruptedException {
+            // With no archived alerts, the first job reads the empty manifest as its input.
+            if (value.getLength() == 0) { return; }
             JsonNode alert = JSON.readTree(value.toString());
             long id = number(alert, "alertId");
             long revision = number(alert, "revision");
@@ -213,7 +228,7 @@ public final class DriverSafetyRatingJob extends Configured implements Tool {
         protected void map(LongWritable offset, Text line, Context ctx) throws IOException, InterruptedException {
             String[] row = columns(line.toString(), 6);
             if (!"true".equals(row[2]) && !"false".equals(row[2])) { throw new IOException("Invalid roster history"); }
-            ctx.write(new LongWritable(Long.parseLong(row[0])), new Text("R\t" + row[2]));
+            ctx.write(new LongWritable(Long.parseLong(row[0])), new Text("R\t" + row[2] + "\t" + row[1]));
         }
     }
 
@@ -225,29 +240,54 @@ public final class DriverSafetyRatingJob extends Configured implements Tool {
         }
     }
 
+    public static final class TaskIntervalMapper extends Mapper<LongWritable, Text, LongWritable, Text> {
+        @Override
+        protected void map(LongWritable offset, Text line, Context ctx) throws IOException, InterruptedException {
+            String[] row = columns(line.toString(), 3);
+            long driver = Long.parseLong(row[0]);
+            LocalDateTime start = LocalDateTime.parse(row[1]);
+            LocalDateTime end = LocalDateTime.parse(row[2]);
+            if (driver <= 0 || !start.isBefore(end)) { throw new IOException("Invalid frozen task interval"); }
+            ctx.write(new LongWritable(driver), new Text("T\t" + start + "\t" + end));
+        }
+    }
+
     public static final class RatingReducer extends Reducer<LongWritable, Text, NullWritable, Text> {
         @Override
         protected void reduce(LongWritable driver, Iterable<Text> values, Context ctx) throws IOException, InterruptedException {
             LocalDateTime cutoff = LocalDateTime.parse(ctx.getConfiguration().get(CUTOFF));
+            boolean rewardsEnabled = RULE_V2.equals(ctx.getConfiguration().get(RULE_KEY));
             String history = null;
+            LocalDateTime registeredAt = null;
+            List<SafeDrivingRewards.TaskInterval> tasks = new ArrayList<>();
+            Set<LocalDate> violations = new HashSet<>();
             long count = 0;
             BigDecimal penalty = BigDecimal.ZERO;
             for (Text value : values) {
-                String[] row = columns(value.toString(), 2);
+                String[] row = value.toString().split("\t", -1);
                 if ("R".equals(row[0])) {
                     if (history != null) { throw new IOException("Duplicate driver in frozen roster"); }
                     history = row[1];
+                    registeredAt = LocalDateTime.parse(row[2]);
+                } else if ("T".equals(row[0])) {
+                    tasks.add(new SafeDrivingRewards.TaskInterval(LocalDateTime.parse(row[1]), LocalDateTime.parse(row[2])));
                 } else {
-                    double days = Duration.between(LocalDateTime.parse(row[1]), cutoff).toMillis() / 86_400_000.0;
+                    LocalDateTime captured = LocalDateTime.parse(row[1]);
+                    if (rewardsEnabled) { violations.add(captured.toLocalDate()); }
+                    double days = Duration.between(captured, cutoff).toMillis() / 86_400_000.0;
                     int basis = "SMS_ALERT".equals(row[0]) ? 8 : 2;
                     penalty = penalty.add(BigDecimal.valueOf(basis * StrictMath.pow(0.5, days / 180)));
                     count++;
                 }
             }
             if (history == null) { throw new IOException("Violation has no frozen driver"); }
-            BigDecimal score = BigDecimal.valueOf(100).subtract(penalty).max(BigDecimal.ZERO).setScale(1, RoundingMode.HALF_UP);
-            ctx.write(NullWritable.get(), new Text(driver.get() + "\t" + count + "\t" + score + "\t"
-                    + level(score.doubleValue()) + "\t" + history));
+            SafeDrivingRewards.Result reward = rewardsEnabled
+                    ? SafeDrivingRewards.calculate(tasks, violations, registeredAt, cutoff.toLocalDate())
+                    : new SafeDrivingRewards.Result(0, 0);
+            BigDecimal score = SafeDrivingRewards.score(penalty, reward.bonus());
+            String row = driver.get() + "\t" + count + "\t" + score + "\t" + level(score.doubleValue()) + "\t" + history;
+            if (rewardsEnabled) { row += "\t" + reward.bonus() + "\t" + reward.progress(); }
+            ctx.write(NullWritable.get(), new Text(row));
         }
     }
 
@@ -309,11 +349,12 @@ public final class DriverSafetyRatingJob extends Configured implements Tool {
     }
 
     private static void publishRatings(FileSystem fs, FileContext context, Path root, Path scores,
-                                       Map<Long, String[]> roster, LocalDateTime cutoff, String batchId)
+                                       Map<Long, String[]> roster, LocalDateTime cutoff, String batchId, String rule)
             throws IOException {
+        boolean rewardsEnabled = RULE_V2.equals(rule);
         Map<Long, String[]> results = new HashMap<>();
         for (String line : lines(fs, new Path(scores, "part-r-00000"))) {
-            String[] row = columns(line, 5);
+            String[] row = columns(line, rewardsEnabled ? 7 : 5);
             long driver = Long.parseLong(row[0]);
             double score = Double.parseDouble(row[2]);
             if (!roster.containsKey(driver) || results.put(driver, row) != null || !row[2].matches("[0-9]{1,3}\\.[0-9]")
@@ -321,6 +362,7 @@ public final class DriverSafetyRatingJob extends Configured implements Tool {
                     || !roster.get(driver)[2].equals(row[4])) {
                 throw new IOException("Invalid driver rating output");
             }
+            if (rewardsEnabled) { validateReward(row); }
         }
         if (results.size() != roster.size()) { throw new IOException("Rating output does not match roster"); }
         String publishedAt = LocalDateTime.now(ZoneId.of("Asia/Shanghai")).toString();
@@ -340,26 +382,41 @@ public final class DriverSafetyRatingJob extends Configured implements Tool {
                         .put("batchId", batchId).put("score", new BigDecimal(row[2])).put("level", row[3])
                         .put("dataAsOf", cutoff.toString()).put("publishedAt", publishedAt)
                         .put("hasDrivingHistory", Boolean.parseBoolean(row[4])).put("eventCount", Long.parseLong(row[1]))
-                        .put("inputVersion", inputVersion).put("ruleVersion", RULE).put("historyPath", relative);
+                        .put("inputVersion", inputVersion).put("ruleVersion", rule).put("historyPath", relative);
+                if (rewardsEnabled) {
+                    document.put("safeDrivingBonus", Integer.parseInt(row[5]))
+                            .put("safeDrivingProgress", Integer.parseInt(row[6]));
+                }
                 fs.mkdirs(history.getParent());
                 publish(fs, history.getParent(), filename, JSON.writeValueAsString(document));
             }
             String content = single(fs, history);
             JsonNode document = JSON.readTree(content);
-            if (!batchId.equals(document.path("batchId").asText()) || number(document, "driverId") != driver) {
+            if (!batchId.equals(document.path("batchId").asText()) || number(document, "driverId") != driver
+                    || !rule.equals(document.path("ruleVersion").asText())) {
                 throw new IOException("Rating history filename collision");
             }
             if (fs.exists(current)) {
                 JsonNode previous = JSON.readTree(single(fs, current));
                 if (number(previous, "driverId") == driver) {
                     long priorVersion = number(previous, "inputVersion");
-                    if (priorVersion > inputVersion
+                    if ((!rewardsEnabled && RULE_V2.equals(previous.path("ruleVersion").asText()))
+                            || priorVersion > inputVersion
                             || (priorVersion == inputVersion && !cutoff.isAfter(time(previous, "dataAsOf")))) {
                         continue;
                     }
                 }
             }
             replace(fs, context, current, content);
+        }
+    }
+
+    private static void validateReward(String[] row) throws IOException {
+        int bonus = Integer.parseInt(row[5]);
+        int progress = Integer.parseInt(row[6]);
+        if (bonus < 0 || bonus > SafeDrivingRewards.MAX_BONUS || bonus % SafeDrivingRewards.POINTS_PER_REWARD != 0
+                || progress < 0 || progress >= SafeDrivingRewards.DAYS_PER_REWARD) {
+            throw new IOException("Invalid safe-driving reward output");
         }
     }
 

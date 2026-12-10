@@ -168,6 +168,19 @@ CREATE TABLE IF NOT EXISTS alert_archive_backfill (
     last_id BIGINT NOT NULL DEFAULT 0
 ) COMMENT '历史告警归档回填进度';
 
+CREATE TABLE IF NOT EXISTS alert_rule_config (
+    id TINYINT PRIMARY KEY,
+    version CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    sms_consecutive_frames INT NOT NULL,
+    other_hourly_threshold INT NOT NULL,
+    silent_speed_kmh DOUBLE NOT NULL,
+    effective_since_ms BIGINT NOT NULL,
+    CONSTRAINT chk_alert_rule_config_singleton CHECK (id=1),
+    CONSTRAINT chk_alert_rule_config_thresholds CHECK (
+        sms_consecutive_frames>=1 AND other_hourly_threshold>=1 AND silent_speed_kmh>=0
+    )
+) COMMENT '当前全局告警阈值';
+
 CREATE TABLE IF NOT EXISTS alert_vehicle_state (
     vehicle_id BIGINT PRIMARY KEY,
     state_json LONGTEXT NOT NULL COMMENT '车辆判定状态，和识别记录及告警同事务更新',
@@ -292,14 +305,6 @@ CREATE TABLE IF NOT EXISTS vehicle_stopped_motion_state (
     above_threshold BOOLEAN NOT NULL,
     check_id BIGINT NULL
 ) COMMENT '停运车辆连续车速状态';
-
-CREATE TABLE IF NOT EXISTS vehicle_offline_notice (
-    vehicle_id BIGINT NOT NULL,
-    driver_id BIGINT NOT NULL,
-    last_sampled_at BIGINT NOT NULL,
-    detected_at BIGINT NOT NULL,
-    PRIMARY KEY (vehicle_id, driver_id, last_sampled_at)
-) COMMENT '车辆定位离线通知去重记录';
 
 CREATE TABLE IF NOT EXISTS operation_log (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -542,14 +547,6 @@ CREATE TABLE IF NOT EXISTS violation_work_order (
     CONSTRAINT fk_work_order_alert FOREIGN KEY (alert_id) REFERENCES alert_record(id) ON DELETE CASCADE
 ) COMMENT '违规告警处置工单';
 
-CREATE TABLE IF NOT EXISTS work_order_legacy_revocation_note (
-    work_order_id BIGINT PRIMARY KEY,
-    work_done VARCHAR(500) NOT NULL,
-    resolution VARCHAR(500) NOT NULL,
-    recorded_by BIGINT NOT NULL,
-    recorded_at DATETIME(3) NOT NULL
-) COMMENT '历史撤销工单补记';
-
 CREATE TABLE IF NOT EXISTS dispatch_operator_location (
     user_id BIGINT PRIMARY KEY,
     latitude DOUBLE NOT NULL,
@@ -618,13 +615,15 @@ CREATE TABLE IF NOT EXISTS driver_safety_rating_batch (
     error_message VARCHAR(255) NULL,
     target_driver_id BIGINT NULL,
     hdfs_path VARCHAR(350) NULL,
-    UNIQUE KEY uk_safety_rating_week (week_key)
+    day_key DATE NULL,
+    rule_version VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'lifetime-decay-v1',
+    UNIQUE KEY uk_safety_rating_week (week_key),
+    UNIQUE KEY uk_safety_rating_day (day_key)
 ) COMMENT '司机长期安全评级批次';
 
 CREATE TABLE IF NOT EXISTS driver_safety_rating_control (
     id TINYINT PRIMARY KEY,
-    active_batch_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    published_batch_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL
+    active_batch_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL
 ) COMMENT '串行执行和原子发布长期评级';
 INSERT IGNORE INTO driver_safety_rating_control(id) VALUES(1);
 
@@ -646,26 +645,17 @@ CREATE TABLE IF NOT EXISTS driver_safety_rating_input (
     PRIMARY KEY (batch_id, archive_id)
 ) COMMENT '评级作业使用的归档文件清单';
 
-CREATE TABLE IF NOT EXISTS driver_safety_rating_result (
+CREATE TABLE IF NOT EXISTS driver_safety_rating_task_interval (
     batch_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    task_id BIGINT NOT NULL,
     driver_id BIGINT NOT NULL,
-    event_count BIGINT NOT NULL,
-    score DECIMAL(4,1) NOT NULL,
-    level CHAR(1) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    has_driving_history BOOLEAN NOT NULL,
-    PRIMARY KEY (batch_id, driver_id)
-) COMMENT '每名司机每个批次的长期评级结果';
-
-CREATE TABLE IF NOT EXISTS transport_task_dispatch_rating (
-    task_id BIGINT PRIMARY KEY,
-    batch_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    score DECIMAL(4,1) NOT NULL,
-    level CHAR(1) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    data_as_of DATETIME(3) NOT NULL,
-    published_at DATETIME(3) NOT NULL,
-    has_driving_history BOOLEAN NOT NULL,
-    CONSTRAINT fk_task_dispatch_rating_task FOREIGN KEY (task_id) REFERENCES transport_task(id) ON DELETE CASCADE
-) COMMENT '高要求订单确认派发时使用的长期安全评级';
+    actual_departed_at DATETIME(3) NOT NULL,
+    actual_end_exclusive_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (batch_id, task_id),
+    KEY idx_rating_task_interval_order (batch_id, driver_id, actual_departed_at, task_id),
+    CONSTRAINT fk_rating_task_interval_batch FOREIGN KEY (batch_id)
+        REFERENCES driver_safety_rating_batch(id) ON DELETE CASCADE
+) COMMENT '评级批次冻结的实际行驶区间';
 
 CREATE TABLE IF NOT EXISTS transport_task_rating_reference (
     task_id BIGINT PRIMARY KEY,
@@ -708,6 +698,5 @@ CREATE TABLE IF NOT EXISTS alert_archive_bundle (
 CREATE TABLE IF NOT EXISTS driver_safety_rating_refresh (
     driver_id BIGINT PRIMARY KEY,
     requested_at DATETIME(3) NULL,
-    current_batch_id CHAR(36) NULL,
     KEY idx_driver_rating_refresh (requested_at, driver_id)
 );

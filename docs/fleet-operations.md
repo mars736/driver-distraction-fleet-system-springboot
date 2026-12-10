@@ -2,7 +2,7 @@
 
 ## 数据库升级
 
-已有第二批数据表的数据库执行 `src/main/resources/db/migrations/20261122_fleet_operations.sql`。新库运行完整 `schema.sql`。第三批新增十张运营表。已有运营表的数据库按顺序执行 `20261126_workforce_task_attendance.sql`、`20261126_fleet_care_certificates_fuel.sql`，以及 README 列出的后续迁移。升级车辆运维前停止旧版后端写入，再执行 `20261208_fleet_care.sql`。启用的保养计划保留间隔、周期和上次保养日期。迁移会检查旧版维修、加油、证照和提醒记录，发现需要单独处理的历史数据时停止。已部署旧版排班功能的数据库在切换新版后端后，执行 `20261201_retire_shift_attendance.sql` 归档三张历史表。新库无需执行该归档脚本。接口使用现有 Bearer Token，业务时间统一为北京时间。列表默认第 1 页、每页 20 条，上限 100。
+已有第二批数据表的数据库执行 `src/main/resources/db/migrations/20261122_fleet_operations.sql`。新库运行完整 `schema.sql`。已有运营表的数据库按顺序执行 `20261126_workforce_task_attendance.sql`、`20261126_fleet_care_certificates_fuel.sql`，以及 README 列出的后续迁移。升级车辆运维前停止旧版后端写入，再执行 `20261208_fleet_care.sql`。启用的保养计划保留间隔、周期和上次保养日期。迁移会检查旧版维修、加油、证照和提醒记录，发现需要单独处理的历史数据时停止。已有排班或打卡表的数据库在停止旧版后端后，按 README 中的顺序执行迁移，最后运行 `20261210_retire_unused_business_schema.sql` 移除退役的表。接口使用现有 Bearer Token，业务时间统一为北京时间。列表默认第 1 页、每页 20 条，上限 100。
 
 已有车辆运维表的数据库执行 `20261208_fleet_vehicle_archive_integrity.sql`，为司机、任务、请假、保养、维修和加油的档案引用补齐删除限制。
 

@@ -9,15 +9,15 @@ import org.springframework.transaction.annotation.Transactional;
 import service.alert.archive.AlertArchiveProperties;
 import service.rating.DriverSafetyRating.*;
 
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
-import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
+
+import static service.rating.DriverSafetyRating.RULE_VERSION;
 
 @Service
 @RequiredArgsConstructor
@@ -42,16 +42,15 @@ public class DriverSafetyRatingStore {
         Batch active = mapper.active();
         if (active != null) { return active; }
         mapper.enqueueUnrated(now);
-        LocalDate week = weekAt(now);
-        if (!mapper.hasWeek(week)) { return create(now, week, null); }
-        if (!mapper.hasHdfsFullBatch()) { return create(now, null, null); }
+        LocalDate day = dayAt(now);
+        if (!mapper.hasDay(day)) { return create(now, day, null); }
         Long driver = mapper.nextRefresh(now, archive.getFleetDirectory() != null);
         return driver == null ? null : create(now, null, driver);
     }
 
-    private Batch create(LocalDateTime at, LocalDate week, Long driver) {
+    private Batch create(LocalDateTime at, LocalDate day, Long driver) {
         String id = UUID.randomUUID().toString();
-        mapper.create(id, at, week, driver);
+        mapper.create(id, at, day, driver, RULE_VERSION);
         mapper.setActive(id);
         return mapper.find(id);
     }
@@ -85,6 +84,11 @@ public class DriverSafetyRatingStore {
         }
         forChunks(roster, rows -> mapper.saveRoster(batch.id(), rows));
         forChunks(files, rows -> mapper.saveFiles(batch.id(), rows));
+        if (RULE_VERSION.equals(batch.ruleVersion())) {
+            var intervals = mapper.taskIntervalsAt(batch.id(), batch.dataAsOf(), LIMIT + 1);
+            if (intervals.size() > LIMIT) { throw new IllegalArgumentException("评级快照超过 100000 段运输行驶区间"); }
+            forChunks(intervals, rows -> mapper.saveTaskIntervals(batch.id(), rows));
+        }
         mapper.freeze(batch.id(), now, RatingPaths.batch(batch.dataAsOf(), driver == null ? null : roster.getFirst()));
         return true;
     }
@@ -118,9 +122,9 @@ public class DriverSafetyRatingStore {
         if (mapper.lockControl() == null) { throw new IllegalStateException("长期评级控制行尚未迁移"); }
     }
 
-    static LocalDate weekAt(LocalDateTime now) {
-        LocalDate monday = now.toLocalDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
-        return now.isBefore(monday.atTime(2, 0)) ? monday.minusWeeks(1) : monday;
+    static LocalDate dayAt(LocalDateTime now) {
+        var day = now.toLocalDate();
+        return now.isBefore(day.atTime(2, 0)) ? day.minusDays(1) : day;
     }
 
     static LocalDateTime now() { return LocalDateTime.now(ZONE).truncatedTo(ChronoUnit.MILLIS); }

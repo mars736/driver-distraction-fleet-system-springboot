@@ -36,8 +36,6 @@ public interface TransportOrderMapper {
     List<CandidateRow> candidates(@Param("filter") CandidateFilter filter, @Param("at") LocalDateTime at);
     int saveDispatchRating(@Param("taskId") long taskId, @Param("path") String path);
     List<DispatchRatingReference> dispatchRatings(@Param("orderId") long orderId);
-    List<DispatchRatingRow> legacyDispatchRatings();
-    void registerLegacyDispatchRating(@Param("taskId") long taskId, @Param("path") String path);
 
     List<Long> dispatchFleets(@Param("orderId") long orderId);
     int clearDispatchFleets(@Param("orderId") long orderId);

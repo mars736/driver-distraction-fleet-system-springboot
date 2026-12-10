@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import service.operations.DifyDraftService;
+import service.operations.DifyReadService;
 import service.operations.DifyViolationService;
 import service.operations.TransportOrderConflict;
 import service.operations.TransportOrderService;
@@ -40,6 +41,7 @@ import static dto.operations.DifyAgent.DRAFT_ID_PATTERN;
 public class DifyAgentController {
     private final DifyAgentMapper mapper;
     private final DifyDraftService drafts;
+    private final DifyReadService reads;
     private final DifyViolationService violations;
     private final TransportOrderService orders;
 
@@ -54,6 +56,35 @@ public class DifyAgentController {
             @RequestParam(defaultValue = "0") @Min(0) int offset,
             @RequestParam(defaultValue = "50") @Min(1) @Max(100) int limit) {
         return Result.success(catalog(mapper.drivers(fleetId, offset, limit + 1), limit));
+    }
+
+    @GetMapping("/catalog")
+    public Result<Catalog<CatalogItem>> catalog(@RequestParam CatalogKind kind,
+            @RequestParam(required = false) @Size(max = 100) String keyword,
+            @RequestParam(required = false) @Size(max = 100) String fleetName,
+            @RequestParam(defaultValue = "0") @Min(0) int offset,
+            @RequestParam(defaultValue = "50") @Min(1) @Max(100) int limit) {
+        return Result.success(catalog(reads.lookup(kind, keyword, fleetName, offset, limit + 1), limit));
+    }
+
+    @GetMapping("/certificates/expiring")
+    public Result<PageResult<CertificateExpiry>> expiringCertificates(
+            @RequestParam(defaultValue = "30") @Min(0) @Max(366) int days,
+            @RequestParam(defaultValue = "EXPIRING") ExpiryStatus status,
+            @RequestParam(required = false) @Positive Long driverId,
+            @RequestParam(required = false) @Positive Long vehicleId,
+            @RequestParam(required = false) @Positive Long fleetId,
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
+        return Result.success(reads.expiringCertificates(days, status, driverId, vehicleId, fleetId, page, pageSize));
+    }
+
+    @GetMapping("/maintenance")
+    public Result<PageResult<MaintenanceRow>> maintenance(@RequestParam(required = false) @Positive Long vehicleId,
+            @RequestParam(required = false) @Positive Long fleetId,
+            @RequestParam(defaultValue = "1") @Min(1) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
+        return Result.success(reads.maintenance(vehicleId, fleetId, page, pageSize));
     }
 
     @PostMapping("/orders/preview")
@@ -90,10 +121,11 @@ public class DifyAgentController {
             @RequestParam(required = false) @Size(min = 1, max = 50) List<Long> fleetIds,
             @RequestParam(required = false) @Positive Long driverId,
             @RequestParam(required = false) @Size(min = 1, max = 500) List<Long> driverIds,
+            @RequestParam(required = false) @Positive Long vehicleId,
             @RequestParam(defaultValue = "10") @Min(1) @Max(50) int top,
             @RequestParam(defaultValue = "1") @Min(1) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int pageSize) {
-        return Result.success(violations.summary(startDate, endDate, fleetId, fleetIds, driverId, driverIds, top, page, pageSize));
+        return Result.success(violations.summary(startDate, endDate, fleetId, fleetIds, driverId, driverIds, vehicleId, top, page, pageSize));
     }
 
     @ExceptionHandler(TransportOrderConflict.class)

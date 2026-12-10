@@ -2,7 +2,7 @@
   "openapi" : "3.0.1",
   "info" : {
     "title" : "驾驶员分心识别与车队管理 API",
-    "version" : "2026-12-08",
+    "version" : "2026-12-09",
     "description" : "从验收分支的 Spring MVC 路由和 DTO 导出。目标服务地址以部署配置为准。部分档案接口会用 HTTP 200 返回非 200 的业务 code，请同时检查响应正文。"
   },
   "paths" : {
@@ -2349,73 +2349,6 @@
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ResultRecommendation"
-                }
-              }
-            }
-          },
-          "401" : {
-            "description" : "未登录或令牌失效",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "403" : {
-            "description" : "权限不足",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          },
-          "default" : {
-            "description" : "业务或请求错误，使用 code、message、data 响应",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/BusinessError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/operations/violation-dispatch/orders/{id}/legacy-revocation-note" : {
-      "post" : {
-        "tags" : [ "violation-dispatch-controller" ],
-        "operationId" : "recordLegacyRevocation",
-        "parameters" : [ {
-          "name" : "id",
-          "in" : "path",
-          "required" : true,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        } ],
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/RevocationWrapup"
-              }
-            }
-          },
-          "required" : true
-        },
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "application/json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ResultLegacyRevocationNote"
                 }
               }
             }
@@ -7699,6 +7632,54 @@
         }
       }
     },
+    "/api/operations/driver-safety-rating/me" : {
+      "get" : {
+        "tags" : [ "driver-safety-rating-controller" ],
+        "operationId" : "me",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ResultMySafetyRatingView"
+                }
+              }
+            }
+          },
+          "401" : {
+            "description" : "未登录或令牌失效",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "403" : {
+            "description" : "权限不足",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "业务或请求错误，使用 code、message、data 响应",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/BusinessError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/operations/driver-safety-rating/batches/{id}" : {
       "get" : {
         "tags" : [ "driver-safety-rating-controller" ],
@@ -8011,7 +7992,7 @@
     "/api/dashboard/me" : {
       "get" : {
         "tags" : [ "dashboard-controller" ],
-        "operationId" : "me",
+        "operationId" : "me_1",
         "responses" : {
           "200" : {
             "description" : "OK",
@@ -8237,7 +8218,7 @@
     "/api/auth/me" : {
       "get" : {
         "tags" : [ "auth-controller" ],
-        "operationId" : "me_1",
+        "operationId" : "me_2",
         "responses" : {
           "200" : {
             "description" : "OK",
@@ -10779,44 +10760,6 @@
           }
         }
       },
-      "LegacyRevocationNote" : {
-        "type" : "object",
-        "properties" : {
-          "workOrderId" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "workDone" : {
-            "type" : "string"
-          },
-          "resolution" : {
-            "type" : "string"
-          },
-          "recordedBy" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "recordedAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "ResultLegacyRevocationNote" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "$ref" : "#/components/schemas/LegacyRevocationNote"
-          }
-        }
-      },
       "Close" : {
         "required" : [ "outcome", "resolution" ],
         "type" : "object",
@@ -12947,14 +12890,8 @@
             "type" : "array",
             "items" : {
               "type" : "string",
-              "enum" : [ "ASSIGN", "ASSIGN_NEAREST", "START", "CLOSE", "REVOCATION_WRAPUP", "PERSONNEL_DECISION", "RECORD_LEGACY_REVOCATION" ]
+              "enum" : [ "ASSIGN", "ASSIGN_NEAREST", "START", "CLOSE", "REVOCATION_WRAPUP", "PERSONNEL_DECISION" ]
             }
-          },
-          "legacyRevocationNeedsReview" : {
-            "type" : "boolean"
-          },
-          "legacyRevocationNote" : {
-            "$ref" : "#/components/schemas/LegacyRevocationNote"
           }
         }
       },
@@ -13560,6 +13497,52 @@
             "items" : {
               "$ref" : "#/components/schemas/Certificate"
             }
+          }
+        }
+      },
+      "MySafetyRatingView" : {
+        "type" : "object",
+        "properties" : {
+          "score" : {
+            "type" : "number"
+          },
+          "level" : {
+            "type" : "string",
+            "enum" : [ "S", "A", "B", "C", "D" ]
+          },
+          "dataAsOf" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "publishedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "updating" : {
+            "type" : "boolean"
+          },
+          "safeDrivingBonus" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "safeDrivingProgress" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "ResultMySafetyRatingView" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/MySafetyRatingView"
           }
         }
       },
